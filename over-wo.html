@@ -1075,8 +1075,13 @@ const fmtInt = n => n.toLocaleString('en-US', {maximumFractionDigits:0});
 const fmtDec = (n, d=2) => n.toLocaleString('en-US', {minimumFractionDigits:d, maximumFractionDigits:d});
 const MONTHS = {jan:0,feb:1,mar:2,apr:3,mei:4,may:4,jun:5,jul:6,agu:7,aug:7,sep:8,okt:9,oct:9,nov:10,des:11,dec:11};
 function parseDate(s){
-  const m = String(s||'').trim().match(/^(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})$/);
-  if (!m) return 0;
+  const t = String(s||'').trim();
+  let n = t.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/);            // 2026-12-01
+  if (n) return new Date(+n[1], +n[2] - 1, +n[3]).getTime();
+  n = t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})/);              // 01/12/2026
+  if (n) return new Date(+n[3] < 100 ? 2000 + +n[3] : +n[3], +n[2] - 1, +n[1]).getTime();
+  const m = t.match(/^(\d{1,2})[\s\-\/.]+([A-Za-z]{3})[a-z]*[\s\-\/.,]+(\d{2,4})/);   // 01 Des 2026 / 01-Dec-26
+  if (!m) return 0; if (m[3].length === 2) m[3] = '20' + m[3];
   const mo = MONTHS[m[2].toLowerCase()];
   return mo === undefined ? 0 : new Date(+m[3], mo, +m[1]).getTime();
 }
@@ -1943,10 +1948,12 @@ const fmtN = (v, m) => m === 'ton' ? fmtDec(v) : fmtInt(v);
 /* Periode: Sep-Okt (gabungan s.d. Okt 2026), lalu 1 menu per bulan mulai Nov 2026 s.d. bulan berjalan. Mingguan = bulan berjalan saja. */
 const BASE_END = 2026 * 12 + 9;   // Okt 2026
 const curMon = () => monIdx(Date.now());
+// ONIM diinput awal bulan berikutnya (mis. tgl 01 Nov = monitoring s.d. Okt), jadi periode = bulan tgl − 1
+const onimPer = r => r._date ? monIdx(r._date) - 1 : BASE_END;
 state.subPer = 'base';
 function subPeriods(){ const ps = [{per:'base', lbl:'Monitoring Sep-Okt'}];
   const rs = (state.data && state.data.close ? state.data.close.rows : []).filter(r => !r._note && r._date && isOnim(r));
-  const last = Math.max(curMon(), ...rs.map(r => monIdx(r._date)));
+  const last = Math.max(curMon() - 1, ...rs.map(onimPer));
   for (let i = BASE_END + 1; i <= last; i++) ps.push({per:String(i), lbl:'Monitoring ' + MN[i % 12] + (Math.floor(i / 12) !== 2026 ? ' ' + String(Math.floor(i / 12)).slice(2) : '')});
   return ps; }
 function subLbl(){ const p = subPeriods().find(x => x.per === state.subPer); return p ? p.lbl : 'Monitoring Sep-Okt'; }
@@ -1959,9 +1966,9 @@ function buildSubTabs(){ const el = $('subTabs'); if (!el) return;
   if (el.innerHTML !== html) el.innerHTML = html; }
 function scopeRows(){ const on = state.sub === 'onim', cm = curMon();
   return state.data.close.rows.filter(r => { if (r._note || (on ? !isOnim(r) : isOnim(r))) return false;
-    const mi = monIdx(r._date);
-    if (!on) return mi === cm;
-    return state.subPer === 'base' ? mi <= BASE_END : String(mi) === state.subPer; }); }
+    if (!on) return r._date && monIdx(r._date) === cm;
+    const pi = onimPer(r);
+    return state.subPer === 'base' ? pi <= BASE_END : String(pi) === state.subPer; }); }
 function subRows(){ let rs = scopeRows(); if (state.subMonth) rs = rs.filter(r => String(monIdx(r._date)) === state.subMonth); return rs; }
 function subGroups(rows){
   const g = new Map();
