@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stock-opname-shell-v217';
+const CACHE_NAME = 'stock-opname-shell-v218';
 const SHELL_FILES = [
   './',
   './index.html',
