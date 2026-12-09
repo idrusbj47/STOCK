@@ -565,7 +565,7 @@ td.clk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
         <button id="btnPdfAll" class="xbtn all" title="Satu file PDF berisi WO OS, WO Close &amp; Laporan"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 15h6M9 18h4"/></svg>PDF Semua</button>
       </div>
     </div>
-    <div class="seg subtabs" id="subTabs" hidden><button data-sub="all" class="on">Semua Data</button><button data-sub="onim">Monitoring Sep-Okt</button><button data-sub="week">Mingguan · Shift 1/2/3</button></div>
+    <div class="seg subtabs" id="subTabs" hidden><button data-sub="all" class="on">Semua Data</button><button data-sub="onim" data-per="base">Monitoring Sep-Okt</button><button data-sub="week">Mingguan · Shift 1/2/3</button></div>
     <div id="subView" hidden>
       <p class="sub-note" id="subNote"></p>
       <section class="toolbar">
@@ -594,10 +594,11 @@ td.clk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
       <div class="table-wrap" id="subDet"></div></section>
     </div>
     <div id="dataView">
-<section class="kpis">
+<section class="kpis" id="kpiTop">
     <div class="kpi"><div class="kpi-label">Subtotal Qty Over</div><div class="kpi-value"><span id="kQty">0</span><small>PCS</small></div><div class="kpi-note" id="kQtyNote"></div></div>
     <div class="kpi"><div class="kpi-label">Subtotal Tonase</div><div class="kpi-value"><span id="kTon">0</span><small>KG</small></div><div class="kpi-note" id="kTonNote"></div></div>
     <div class="kpi"><div class="kpi-label">Jumlah Data</div><div class="kpi-value"><span id="kRows">0</span><small>BARIS</small></div><div class="kpi-note" id="kRowsNote"></div></div>
+    <div class="kpi" id="kSisaCard" hidden style="--accent:#8b5cf6;--accent-rgb:139,92,246" title="Subtotal − Masuk Gudang − Destroyed"><div class="kpi-label">Sisa Barang di Gudang Over</div><div class="kpi-value"><span id="kSisa">0</span><small>KG</small></div><div class="kpi-note" id="kSisaNote"></div></div>
   </section>
 
   <section class="ketkpis" id="ketKpis" hidden></section>
@@ -1284,9 +1285,13 @@ function ketAgg(rows){   // bertingkat, sama dengan sub-tab Monitoring & Minggua
 }
 function renderKet(){
   const box = $('ketKpis'), on = state.tab === 'close';
-  box.hidden = !on; if (!on) return;
+  box.hidden = !on; $('kSisaCard').hidden = !on; $('kpiTop').classList.toggle('k4', on); if (!on) return;
   const rows = filtered(true).filter(r => !r._note), A = {}; ketAgg(rows).forEach(x => A[x.k] = x);
   const tot = rows.reduce((s, r) => s + r._ton, 0) || 1, SRM = {PD:'PENGAJUAN', ACC:'DESTROY'};
+  { const tq = rows.reduce((s, r) => s + r._qty, 0), tn = rows.reduce((s, r) => s + r._ton, 0);
+    const sv = tn - A.MASUK.v - A.DESTROYED.v, sq = tq - A.MASUK.q - A.DESTROYED.q, sn = rows.length - A.MASUK.n - A.DESTROYED.n;
+    $('kSisa').textContent = fmtDec(sv);
+    $('kSisaNote').textContent = `${fmtInt(sq)} PCS · ${sn} baris · ${(sv / tot * 100).toFixed(1)}% · subtotal − masuk gudang − destroyed`; }
   box.innerHTML = SUBK.map(k => { const x = A[k], s = SRM[k] && A[SRM[k]];
     return `<div class="kchip${state.fKet === k ? ' on' : ''}" role="button" tabindex="0" data-ket="${k}" style="--kc:${SUB_C[k]}" title="Klik untuk filter ${SUB_L[k]}">
     <div class="kl"><i></i>${SUB_L[k]}</div><div class="kv">${fmtDec(x.v)}<small>KG</small></div>
@@ -1384,7 +1389,7 @@ const sumBy = (rs, f) => rs.reduce((a, r) => a + f(r), 0);
 function toast(m){ const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 2800); }
 function updateChrome(){
   const rep = state.tab === 'report', d = state.data;
-  const sb = state.tab === 'close' && state.sub !== 'all'; $('dataView').hidden = rep || sb; $('reportView').hidden = !rep; $('subView').hidden = !sb; $('subTabs').hidden = state.tab !== 'close';
+  const sb = state.tab === 'close' && state.sub !== 'all'; $('dataView').hidden = rep || sb; $('reportView').hidden = !rep; $('subView').hidden = !sb; $('subTabs').hidden = state.tab !== 'close'; buildSubTabs();
   $('vhTitle').innerHTML = rep ? 'Laporan <span>Over WO</span>' : NAMES[state.tab].replace(/(\S+)$/, '<span>$1</span>');
   $('badgeOut').textContent = realRows('out').length; $('badgeClose').textContent = realRows('close').length;
   $('personOut').textContent = personOf(d.out.title) || 'WO OS'; $('personClose').textContent = personOf(d.close.title) || 'WO Close';
@@ -1529,8 +1534,8 @@ function stockKpis(S){
 const NOTE_REP = 'Cara hitung: sisa stok = WO OS + semua WO Close, dikurangi Destroyed dan Masuk Gudang pada tanggal barisnya (barang yang masuk gudang tidak ada lagi di gudang over). Barang WO Close yang nomor WO-nya berbulan lebih lama dihitung sudah ada sejak awal bulan WO tersebut, sehingga pengurangannya terlihat di tanggalnya.';
 const STK = {
   rep:{st:stState, pre:'st', ch:'chStock', src:() => null, sub:'', note:() => NOTE_REP},
-  sub:{st:sbState, pre:'sb', ch:'chSbStock', src:() => ({out:[], close:subRows()}), sub:() => (state.sub === 'onim' ? 'Monitoring Sep-Okt' : 'Mingguan') + ' · ',
-    note:() => 'Hanya WO Close ' + (state.sub === 'onim' ? 'ONIM' : 'non-ONIM') + (state.subMonth ? ' bulan ' + monLbl(+state.subMonth) : '') + ' (WO OS tidak ikut). Sisa stok = semua baris, dikurangi Destroyed dan Masuk Gudang pada tanggal barisnya; yang tersisa adalah Belum Diajukan + Sisa Pengajuan + Sisa ACC. ' + 'Barang yang nomor WO-nya berbulan lebih lama dihitung sudah ada sejak awal bulan WO tersebut.'}
+  sub:{st:sbState, pre:'sb', ch:'chSbStock', src:() => ({out:[], close:subRows()}), sub:() => (state.sub === 'onim' ? subLbl() : 'Mingguan ' + monLbl(curMon())) + ' · ',
+    note:() => 'Hanya WO Close ' + (state.sub === 'onim' ? 'ONIM' : 'non-ONIM') + (state.sub === 'onim' ? ' periode ' + subLbl().replace('Monitoring ', '') : ' bulan berjalan ' + monLbl(curMon())) + (state.subMonth ? ' (filter ' + monLbl(+state.subMonth) + ')' : '') + ' (WO OS tidak ikut). Sisa stok = semua baris, dikurangi Destroyed dan Masuk Gudang pada tanggal barisnya; yang tersisa adalah Belum Diajukan + Sisa Pengajuan + Sisa ACC. ' + 'Barang yang nomor WO-nya berbulan lebih lama dihitung sudah ada sejak awal bulan WO tersebut.'}
 };
 function drawStock(P, w, c = STK.rep){
   const st = c.st, p = c.pre, S = stockSeries(st, c.src());
@@ -1867,7 +1872,7 @@ async function pdfSub(){
   { const S = stockSeries(sbState, STK.sub.src());
     if (S.pts.length){ const SW = 900, SH = 400, smm = (PW - 16) * SH / SW; doc.addPage('a4', 'landscape'); let sy = 14;
       doc.setFont('helvetica', 'bold'); doc.setFontSize(9.5); doc.setTextColor(15, 23, 42);
-      doc.text('Timeline Sisa Stock · ' + (on ? 'Monitoring Sep-Okt' : 'Mingguan') + ' · ' + (S.g === 'day' ? 'Harian' : 'Bulanan') + ' · ' + (S.m === 'qty' ? 'PCS' : 'KG'), 8, sy);
+      doc.text('Timeline Sisa Stock · ' + (on ? subLbl() : 'Mingguan ' + monLbl(curMon())) + ' · ' + (S.g === 'day' ? 'Harian' : 'Bulanan') + ' · ' + (S.m === 'qty' ? 'PCS' : 'KG'), 8, sy);
       const kk = stockKpis(S);
       doc.autoTable({startY:sy + 3, theme:'grid', margin:{left:8, right:8}, styles:{fontSize:8, cellPadding:1.5, halign:'center'}, headStyles:{fillColor:[22, 136, 248], textColor:255}, head:[kk.map(k => k.l)], body:[kk.map(k => k.t + ' ' + k.u)]});
       sy = doc.lastAutoTable.finalY + 4;
@@ -1935,7 +1940,28 @@ function weekLbl(ts){ const a = new Date(ts), b = new Date(ts); b.setDate(b.getD
   return a.getMonth() === b.getMonth() ? `${a.getDate()}–${b.getDate()} ${MN[b.getMonth()]}` : `${a.getDate()} ${MN[a.getMonth()]}–${b.getDate()} ${MN[b.getMonth()]}`; }
 const fmtM = (v, m) => m === 'ton' ? fmtDec(v) + ' KG' : m === 'qty' ? fmtInt(v) + ' PCS' : fmtInt(v) + ' baris';
 const fmtN = (v, m) => m === 'ton' ? fmtDec(v) : fmtInt(v);
-function scopeRows(){ const on = state.sub === 'onim'; return state.data.close.rows.filter(r => !r._note && (on ? isOnim(r) : !isOnim(r))); }
+/* Periode: Sep-Okt (gabungan s.d. Okt 2026), lalu 1 menu per bulan mulai Nov 2026 s.d. bulan berjalan. Mingguan = bulan berjalan saja. */
+const BASE_END = 2026 * 12 + 9;   // Okt 2026
+const curMon = () => monIdx(Date.now());
+state.subPer = 'base';
+function subPeriods(){ const ps = [{per:'base', lbl:'Monitoring Sep-Okt'}];
+  const rs = (state.data && state.data.close ? state.data.close.rows : []).filter(r => !r._note && r._date && isOnim(r));
+  const last = Math.max(curMon(), ...rs.map(r => monIdx(r._date)));
+  for (let i = BASE_END + 1; i <= last; i++) ps.push({per:String(i), lbl:'Monitoring ' + MN[i % 12] + (Math.floor(i / 12) !== 2026 ? ' ' + String(Math.floor(i / 12)).slice(2) : '')});
+  return ps; }
+function subLbl(){ const p = subPeriods().find(x => x.per === state.subPer); return p ? p.lbl : 'Monitoring Sep-Okt'; }
+function buildSubTabs(){ const el = $('subTabs'); if (!el) return;
+  const ps = subPeriods(); if (!ps.some(p => p.per === state.subPer)) state.subPer = 'base';
+  const isOn = (sub, per) => state.sub === sub && (sub !== 'onim' || state.subPer === per);
+  const html = `<button data-sub="all" class="${isOn('all') ? 'on' : ''}">Semua Data</button>`
+    + ps.map(p => `<button data-sub="onim" data-per="${p.per}" class="${isOn('onim', p.per) ? 'on' : ''}">${p.lbl}</button>`).join('')
+    + `<button data-sub="week" class="${isOn('week') ? 'on' : ''}">Mingguan · Shift 1/2/3 · ${monLbl(curMon())}</button>`;
+  if (el.innerHTML !== html) el.innerHTML = html; }
+function scopeRows(){ const on = state.sub === 'onim', cm = curMon();
+  return state.data.close.rows.filter(r => { if (r._note || (on ? !isOnim(r) : isOnim(r))) return false;
+    const mi = monIdx(r._date);
+    if (!on) return mi === cm;
+    return state.subPer === 'base' ? mi <= BASE_END : String(mi) === state.subPer; }); }
 function subRows(){ let rs = scopeRows(); if (state.subMonth) rs = rs.filter(r => String(monIdx(r._date)) === state.subMonth); return rs; }
 function subGroups(rows){
   const g = new Map();
@@ -2034,7 +2060,7 @@ function renderSub(){
   $('subKpis').innerHTML = katK.map(k => `<div class="kchip st" style="--kc:${SUB_C[k]}"><div class="kl"><i></i>${SUB_L[k]}</div><div class="kv">${fmtDec(A[k].ton)}<small>KG</small></div><div class="kn">${A[k].n} baris · ${fmtInt(A[k].qty)} PCS · ${(A[k].ton / (T.ton || 1) * 100).toFixed(1)}%</div>${mini(k)}</div>`).join('')
     + `<div class="kchip st" style="--kc:#7c3aed"><div class="kl"><i></i>Total</div><div class="kv">${fmtDec(T.ton)}<small>KG</small></div><div class="kn">${T.n} baris · ${fmtInt(T.qty)} PCS</div></div>`;
   const tr = trendOf(gsS, m), te = $('subTrend'); te.className = 'trend ' + tr.c; te.textContent = (on ? 'Makin tua umur WO: ' : 'Tren mingguan: ') + tr.t;
-  $('subTitle').textContent = on ? 'Monitoring Sep-Okt' : 'Laporan Mingguan';
+  $('subTitle').textContent = on ? subLbl() : 'Laporan Mingguan · ' + monLbl(curMon());
   $('subSub').textContent = (m === 'ton' ? 'Tonase KG' : m === 'qty' ? 'Qty PCS' : 'Jumlah baris') + ' · Masuk Gudang / Pengajuan Destroy / ACC Destroy / Destroyed / Belum Diajukan' + (state.subSel.size ? ' · terpilih: ' + gsS.map(g => g.lbl).join(', ') : '');
   document.querySelectorAll('#subT button').forEach(b => b.classList.toggle('on', b.dataset.t === state.subT));
   $('subLegend').innerHTML = legendHtml(state.subT === 'line' ? [...SUBK, 'TOTAL'] : SUBK, state.subHide, SUB_L, SUB_C, state.subSel.size > 0 || Object.values(state.subHide).some(Boolean));
@@ -2075,8 +2101,8 @@ function renderSub(){
   drawStock(P, Math.max(280, Math.floor($('chSbStock').clientWidth || 700)), STK.sub);
 }
 const metricName = m => m === 'ton' ? 'Tonase · KG' : m === 'qty' ? 'Qty · PCS' : 'Jumlah baris';
-$('subTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; state.sub = b.dataset.sub; state.subMonth = ''; state.detF = detF0(); state.subSel.clear(); state.detSort = {k:null, dir:1};
-  document.querySelectorAll('#subTabs button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+$('subTabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; state.sub = b.dataset.sub; if (b.dataset.per) state.subPer = b.dataset.per; state.subMonth = ''; state.detF = detF0(); state.subSel.clear(); state.detSort = {k:null, dir:1};
+  buildSubTabs(); render(); });
 $('subT').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; state.subT = b.dataset.t; renderSub(); });
 $('subLegend').addEventListener('click', e => { const b = e.target.closest('.lg'); if (!b) return;
   if (b.dataset.k === '__all'){ state.subHide = {}; state.subSel.clear(); } else soloToggle(state.subHide, state.subT === 'line' ? [...SUBK, 'TOTAL'] : SUBK, b.dataset.k); renderSub(); });
