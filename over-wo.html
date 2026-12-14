@@ -1721,7 +1721,7 @@ function xlSheet(wb, tab, rows){
   rows.forEach((r, i) => { const row = ws.getRow(H + 1 + i); row.getCell(1).value = i + 1;
     cols.forEach((c, j) => { const cell = row.getCell(j + 2);
       if (NUMFMT[c.k]){ cell.value = num(r[c.k]) || null; cell.numFmt = NUMFMT[c.k]; } else cell.value = r[c.k] || '';
-      cell.border = {bottom:{style:'hair', color:{argb:'FFCBD5E1'}}}; }); });
+      cell.border = {bottom:{style:'hair', color:{argb:'FFCBD5E1'}}}; if (i % 2) cell.fill = fill('FFF8FAFC'); }); });
   const last = H + rows.length, tr = ws.getRow(last + 1);
   tr.getCell(1).value = 'TOTAL';
   ['qty', 'tonase'].forEach(k => { const ci = cols.findIndex(c => c.k === k) + 2, L = ws.getColumn(ci).letter;
@@ -1731,8 +1731,103 @@ function xlSheet(wb, tab, rows){
   ws.views = [{state:'frozen', ySplit:H}]; ws.autoFilter = {from:{row:H, column:1}, to:{row:last, column:n}};
   ws.pageSetup = {orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0};
 }
+/* ----- Excel: lembar Dashboard (tampilan seperti halaman Laporan) ----- */
+const xArgb = h => 'FF' + h.slice(1).toUpperCase();
+function xCanvas(w, h){ const c = document.createElement('canvas'); c.width = w * 2; c.height = h * 2; const g = c.getContext('2d'); g.scale(2, 2); g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); g.textBaseline = 'middle'; return {c, g, w, h}; }
+function xText(g, t, x, y, o = {}){ g.font = `${o.b ? 'bold ' : ''}${o.s || 11}px Arial`; g.fillStyle = o.c || '#64748b'; g.textAlign = o.a || 'left'; g.fillText(t, x, y); }
+function xLegend(g, items, x, y){ items.forEach(([l, col]) => { g.fillStyle = col; g.fillRect(x, y - 5, 10, 10); xText(g, l, x + 15, y, {c:'#334155'}); x += 34 + g.measureText(l).width; }); }
+/* batang berkelompok per tanggal */
+function xGroup(w, h, data, series){
+  const k = xCanvas(w, h), g = k.g, l = 56, t = 38, b = 30, ph = h - t - b, gw = (w - l - 12) / Math.max(data.length, 1);
+  const mx = niceMax(Math.max(1, ...data.flatMap(d => series.map(s => d[s.k] || 0)))), bw = Math.min(26, gw * .82 / series.length);
+  xLegend(g, series.map(s => [s.l, s.c]), l, 16);
+  for (let i = 0; i <= 4; i++){ const y = t + ph - ph * i / 4; g.fillStyle = '#e2e8f0'; g.fillRect(l, y, w - l - 12, 1); xText(g, fmtInt(mx * i / 4), l - 6, y, {a:'right', s:10}); }
+  const step = Math.max(1, Math.ceil(data.length / Math.floor((w - l) / 62)));
+  data.forEach((d, i) => { const x0 = l + gw * i + (gw - bw * series.length) / 2;
+    series.forEach((s, j) => { const v = d[s.k] || 0, bh = ph * v / mx; g.fillStyle = s.c; g.fillRect(x0 + bw * j, t + ph - bh, Math.max(1, bw - 1), bh);
+      if (data.length * series.length <= 16 && v > 0) xText(g, fmtInt(v), x0 + bw * j + bw / 2, t + ph - bh - 8, {a:'center', s:9, c:'#334155'}); });
+    if (i % step === 0) xText(g, String(d.k), l + gw * i + gw / 2, h - 14, {a:'center', s:10}); });
+  return k;
+}
+/* donat + keterangan */
+function xDonut(w, h, items, cols){
+  const k = xCanvas(w, h), g = k.g, tot = items.reduce((s, x) => s + x.v, 0), R = Math.min(h / 2 - 14, w * .2), cx = R + 16, cy = h / 2;
+  let a = -Math.PI / 2;
+  items.forEach((x, i) => { if (!tot || x.v <= 0) return; const e = a + x.v / tot * Math.PI * 2; g.beginPath(); g.arc(cx, cy, R, a, e); g.arc(cx, cy, R * .6, e, a, true); g.closePath(); g.fillStyle = cols[i % cols.length]; g.fill(); a = e; });
+  xText(g, fmtInt(tot), cx, cy - 6, {a:'center', b:true, s:14, c:'#0f172a'}); xText(g, 'KG', cx, cy + 11, {a:'center', s:10});
+  const lx = cx + R + 22, rh = Math.min(34, (h - 16) / Math.max(items.length, 1)); let y = cy - rh * items.length / 2 + rh / 2;
+  items.forEach((x, i) => { g.fillStyle = cols[i % cols.length]; g.fillRect(lx, y - 5, 10, 10); xText(g, x.k, lx + 16, y - 6, {b:true, c:'#0f172a'}); xText(g, `${fmtDec(x.v)} KG · ${(tot ? x.v / tot * 100 : 0).toFixed(1)}%`, lx + 16, y + 8, {s:10}); y += rh; });
+  return k;
+}
+/* batang mendatar Top 10 */
+function xBars(w, h, items, color){
+  const k = xCanvas(w, h), g = k.g, mx = Math.max(1, ...items.map(x => x.v)), l = w * .42, bwMax = w - l - 74;
+  items.forEach((x, i) => { const y = 14 + i * ((h - 20) / 10); let s = String(x.k); g.font = '11px Arial'; while (s.length > 3 && g.measureText(s).width > l - 14) s = s.slice(0, -2) + '…';
+    xText(g, s, l - 8, y, {a:'right', c:'#334155'}); const bw = bwMax * Math.max(0, x.v) / mx; g.fillStyle = color; g.fillRect(l, y - 8, bw, 16); xText(g, fmtDec(x.v), l + bw + 6, y, {s:10, b:true, c:'#0f172a'}); });
+  return k;
+}
+/* garis sisa stok + batang tambah / keluar */
+function xStock(w, h, S){
+  const k = xCanvas(w, h), g = k.g, p = S.pts, n = p.length, l = 60, t = 38, hs = Math.round((h - 90) * .62), hd = h - 90 - hs;
+  const gw = (w - l - 16) / Math.max(n, 1), cx = i => l + gw * i + gw / 2, vals = [S.open, ...p.map(x => x.stock)];
+  const hi = niceMax(Math.max(1, ...vals)), mn = Math.min(0, ...vals), lo = mn < 0 ? -niceMax(-mn) : 0, y = v => t + hs - hs * (v - lo) / (hi - lo);
+  xLegend(g, [['Sisa stok', ST_C.STOK], ['Tambah', ST_C.ADD], ['Destroyed', ST_C.DESTROY], ['Masuk Gudang', ST_C.MASUK]], l, 16);
+  for (let i = 0; i <= 4; i++){ const v = lo + (hi - lo) * i / 4; g.fillStyle = '#e2e8f0'; g.fillRect(l, y(v), w - l - 16, 1); xText(g, fmtInt(v), l - 6, y(v), {a:'right', s:10}); }
+  g.beginPath(); g.moveTo(l, y(S.open)); p.forEach((x, i) => g.lineTo(cx(i), y(x.stock))); g.strokeStyle = ST_C.STOK; g.lineWidth = 2.6; g.stroke();
+  p.forEach((x, i) => { g.beginPath(); g.arc(cx(i), y(x.stock), n > 40 ? 2 : 3.4, 0, 7); g.fillStyle = ST_C.STOK; g.fill(); });
+  if (n) xText(g, fmtDec(p[n - 1].stock), w - 6, y(p[n - 1].stock) - 11, {a:'right', b:true, c:ST_C.STOK});
+  const zero = t + hs + 14 + hd / 2, dm = niceMax(Math.max(1, ...p.map(x => x.add), ...p.map(x => x.dest + x.masuk))), ys = v => (hd / 2) * v / dm, bw = Math.min(22, gw * .7);
+  g.fillStyle = '#94a3b8'; g.fillRect(l, zero, w - l - 16, 1); xText(g, '+' + fmtInt(dm), l - 6, zero - hd / 2 + 4, {a:'right', s:9}); xText(g, '−' + fmtInt(dm), l - 6, zero + hd / 2 - 4, {a:'right', s:9});
+  const step = Math.max(1, Math.ceil(n / Math.floor((w - l) / 52)));
+  p.forEach((x, i) => { const bx = cx(i) - bw / 2; g.fillStyle = ST_C.ADD; g.fillRect(bx, zero - ys(x.add), bw, ys(x.add)); g.fillStyle = ST_C.DESTROY; g.fillRect(bx, zero, bw, ys(x.dest)); g.fillStyle = ST_C.MASUK; g.fillRect(bx, zero + ys(x.dest), bw, ys(x.masuk));
+    if (i % step === 0) xText(g, x.label, cx(i), h - 12, {a:'center', s:10}); });
+  return k;
+}
+function xlDashboard(wb){
+  const d = reportData(), N = 20, ws = wb.addWorksheet('Dashboard', {views:[{showGridLines:false}]});
+  ws.getColumn(1).width = 2; for (let i = 2; i <= N + 1; i++) ws.getColumn(i).width = 9.7;
+  const PX = 73, border = {style:'thin', color:{argb:'FFE2E8F0'}};   // lebar 1 kolom ≈ 73 px
+  const band = (r, c1, c2, value, font, bg, h) => { ws.mergeCells(r, c1, r, c2); Object.assign(ws.getCell(r, c1), {value, font:{name:'Arial', ...font}, alignment:{horizontal:'center', vertical:'middle', wrapText:true}});
+    for (let c = c1; c <= c2; c++){ const x = ws.getCell(r, c); if (bg) x.fill = fill(bg); x.border = {left:c === c1 ? border : undefined, right:c === c2 ? border : undefined, top:border, bottom:border}; } if (h) ws.getRow(r).height = h; };
+  const cards = (r, list, span) => list.forEach((c, i) => { const a = 2 + i * span, b = a + span - 1;
+    band(r, a, b, c.l.toUpperCase(), {bold:true, size:9, color:{argb:'FFFFFFFF'}}, c.col, 26);
+    band(r + 1, a, b, c.v, {bold:true, size:17, color:{argb:c.col}}, 'FFF8FAFC', 30);
+    band(r + 2, a, b, c.n, {size:8, color:{argb:'FF64748B'}}, 'FFF8FAFC', 36); });
+  const head = (r, c1, c2, title) => { ws.mergeCells(r, c1, r, c2); Object.assign(ws.getCell(r, c1), {value:title, font:{name:'Arial', bold:true, size:12, color:{argb:'FF0F172A'}}, alignment:{vertical:'middle'}});
+    for (let c = c1; c <= c2; c++) ws.getCell(r, c).border = {bottom:{style:'medium', color:{argb:'FF1688F8'}}}; ws.getRow(r).height = 22; };
+  const pic = (k, col, row) => ws.addImage(wb.addImage({base64:k.c.toDataURL('image/png'), extension:'png'}), {tl:{col, row}, ext:{width:k.w, height:k.h}, editAs:'oneCell'});
+  const rows = px => Math.ceil(px / 20) + 1;   // tinggi baris default ≈ 20 px
+
+  band(1, 2, N + 1, 'LAPORAN BARANG OVER WO', {bold:true, size:18, color:{argb:'FFFFFFFF'}}, 'FF0F172A', 34);
+  band(2, 2, N + 1, 'DEPARTEMEN GUDANG BARANG JADI · Dicetak ' + todayLong() + scopeSfx() + (dSel.size ? ' · Tanggal terpilih: ' + [...dSel].join(', ') : ''), {size:10, color:{argb:'FF475569'}}, 'FFF1F5F9', 20);
+  cards(4, [{l:'Tonase WO OS', v:fmtDec(d.sub.out.t) + ' KG', n:d.o.length + ' baris', col:'FFF59E0B'}, {l:'Tonase WO Close', v:fmtDec(d.sub.close.t) + ' KG', n:d.c.length + ' baris', col:'FF0D9488'},
+    {l:'Qty WO OS', v:fmtInt(d.sub.out.q) + ' PCS', n:d.o.length + ' baris', col:'FFF59E0B'}, {l:'Qty WO Close', v:fmtInt(d.sub.close.q) + ' PCS', n:d.c.length + ' baris', col:'FF0D9488'}], 5);
+  const A = {}; d.ketAll.forEach(x => A[x.key] = x); const kt = d.ket.reduce((s, x) => s + x.v, 0) || 1;
+  cards(8, SUBK.map(key => { const x = A[key], sx = {PD:'PENGAJUAN', ACC:'DESTROY'}[key];
+    return {l:SUB_L[key], v:fmtDec(x.v) + ' KG', n:`${x.n} baris · ${fmtInt(x.q)} PCS · ${(x.v / kt * 100).toFixed(1)}%` + (sx ? `\n${SUB_L[sx]} ${fmtDec(A[sx].v)} KG` : ''), col:xArgb(SUB_C[key])}; }), 4);
+
+  const full = N * PX, half = full / 2 - 8;
+  let r = 12;
+  head(r, 2, N + 1, 'Tonase per Tanggal (KG)'); pic(xGroup(full, 300, d.dates, [{k:'out', l:'WO OS', c:C.out}, {k:'close', l:'WO Close', c:C.close}]), 1, r); r += rows(300) + 1;
+
+  const S = stockSeries(stState), u = S.m === 'qty' ? 'PCS' : 'KG';
+  head(r, 2, N + 1, `Timeline Sisa Stock Over WO (${S.g === 'day' ? 'Harian' : 'Bulanan'}, ${u})`); r++;
+  cards(r, stockKpis(S).map(c => ({l:c.l, v:c.t + ' ' + c.u, n:c.n, col:'FF' + c.rgb.split(',').map(x => (+x).toString(16).padStart(2, '0')).join('').toUpperCase()})), 4); r += 3;
+  pic(xStock(full, 360, S), 1, r); r += rows(360) + 1;
+
+  const DC = DK.map(x => SUB_C[x]);
+  head(r, 2, 11, 'Keterangan WO Close'); head(r, 12, N + 1, 'Keterangan per Tanggal (KG)');
+  pic(xDonut(half, 300, d.ket, DC), 1, r); pic(xGroup(half, 300, d.ketDates, SUBK.map(x => ({k:x, l:{PD:'Pengajuan', ACC:'ACC', SISA:'Belum', MASUK:'Masuk'}[x] || SUB_L[x], c:SUB_C[x]}))), 11, r); r += rows(300) + 1;
+
+  const col = {all:C.blue, out:C.out, close:C.close}[rState.scope];
+  head(r, 2, 11, 'Top 10 Customer (KG)'); head(r, 12, N + 1, 'Top 10 Sales (KG)');
+  pic(xBars(half, 300, d.cust.slice(0, 10), col), 1, r); pic(xBars(half, 300, d.sales.slice(0, 10), col), 11, r); r += rows(300) + 1;
+  head(r, 2, 11, 'Top 10 Internal (KG)'); head(r, 12, N + 1, 'Komposisi Shift (KG)');
+  pic(xBars(half, 300, d.internal.slice(0, 10), col), 1, r); pic(xDonut(half, 300, d.shift, C.shift), 11, r); r += rows(300);
+  ws.pageSetup = {paperSize:9, orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0, margins:{left:.2, right:.2, top:.3, bottom:.3, header:0, footer:0}, printArea:`A1:U${r}`};
+}
 function xlSummary(wb){
-  const d = reportData(), ws = wb.addWorksheet('Ringkasan', {views:[{showGridLines:false}]});
+  const d = reportData(), ws = wb.addWorksheet('Rekap Angka', {views:[{showGridLines:false}]});
   Object.assign(ws.getCell('A1'), {value:'LAPORAN BARANG OVER WO', font:{bold:true, size:16}});
   Object.assign(ws.getCell('A2'), {value:'Dicetak ' + todayLong(), font:{size:10, color:{argb:'FF64748B'}}});
   let r = 4;
@@ -1755,7 +1850,7 @@ function xlSummary(wb){
 async function exportXlsx(){
   await loadLib(LIB.xl);
   const wb = new ExcelJS.Workbook(); wb.creator = 'Gudang Barang Jadi';
-  if (state.tab === 'report'){ xlSummary(wb); ['out', 'close'].forEach(t => xlSheet(wb, t, realRows(t))); }
+  if (state.tab === 'report'){ xlDashboard(wb); xlSummary(wb); ['out', 'close'].forEach(t => xlSheet(wb, t, realRows(t))); }
   else { const rows = filtered().filter(r => !r._note); if (!rows.length) throw new Error('tidak ada data untuk diekspor'); xlSheet(wb, state.tab, rows); }
   const buf = await wb.xlsx.writeBuffer();
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
