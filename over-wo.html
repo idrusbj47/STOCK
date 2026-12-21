@@ -560,7 +560,9 @@ td.clk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     <div class="view-head">
       <div class="vh-left"><h2 class="vh-title" id="vhTitle"></h2><div id="status" class="status load"><i></i><span id="statusText">Memuat data…</span></div></div>
       <div class="exports">
-        <button id="btnXlsx" class="xbtn xl"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13l4 5M13 13l-4 5"/></svg>Excel</button>
+        <button id="btnRingkas" class="xbtn xl"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13l4 5M13 13l-4 5"/></svg>Excel Ringkas</button>
+        <button id="btnXlsx" class="xbtn xl"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13l4 5M13 13l-4 5"/></svg>Excel Detail</button>
+        <button id="btnBarangOver" title="Satu file Excel: lembar WO CLOSE - INT dan WO OS - PPC" class="xbtn xl"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13l4 5M13 13l-4 5"/></svg>Excel Barang Over</button>
         <button id="btnPdf" class="xbtn pdf"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>PDF</button>
         <button id="btnPdfAll" class="xbtn all" title="Satu file PDF berisi WO OS, WO Close &amp; Laporan"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 12h6M9 15h6M9 18h4"/></svg>PDF Semua</button>
       </div>
@@ -1680,7 +1682,8 @@ $('themeToggle').addEventListener('click', () => { if (state.tab === 'report') r
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(() => (state.tab === 'report' || (state.tab === 'close' && state.sub !== 'all')) && render(), 150); });
 
 /* ----- Ekspor ----- */
-const LIB = {xl:'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', pdf:'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', at:'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js'};
+const LIB = {xl:'https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', pdf:'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', at:'https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js',
+  zip:'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js'};
 const libs = {};
 const loadLib = u => libs[u] || (libs[u] = new Promise((res, rej) => { const e = document.createElement('script'); e.src = u; e.onload = res; e.onerror = () => { delete libs[u]; rej(new Error('library tidak bisa dimuat (cek koneksi internet)')); }; document.head.appendChild(e); }));
 async function busy(btn, fn){ btn.disabled = true; toast('Menyiapkan file…'); try{ await fn(); toast('File berhasil diunduh ✓'); }catch(e){ console.error(e); toast('Gagal: ' + e.message); } btn.disabled = false; }
@@ -1704,9 +1707,30 @@ function sumCards(tab, rows){
       cs.push({l:SUB_L[k], v:fmtDec(x.v), u:'KG', n:`${x.n} baris · ${fmtInt(x.q)} PCS${pc(x.v)}` + (sx ? ` | ${SUB_L[SR[k]]} ${fmtDec(sx.v)} KG` : ''), rgb:hex(SUB_C[k])}); }); }
   return cs;
 }
-function xlSheet(wb, tab, rows){
-  const cols = COLS[tab], ds = state.data[tab], n = cols.length + 1, color = tab === 'out' ? 'FFF59E0B' : 'FF0D9488';
-  const ws = wb.addWorksheet(NAMES[tab]);
+/* kartu ringkasan berumus (mengacu ke kolom Qty, Tonase, Ket. Int pada tabel di bawahnya) */
+function kartuRumus(ws, tab, rows, cards, span, cols, H, last){
+  const L = k => kolom(cols.findIndex(c => c.k === k) + 2), rng = k => `$${L(k)}$${H + 1}:$${L(k)}$${last}`;
+  const QR = rng('qty'), TR = rng('tonase'), sp = (cond, R) => `SUMPRODUCT(${cond}*${R})`, cnt = cond => `SUMPRODUCT(${cond}*1)`;
+  const tn = sumBy(rows, r => r._ton), tq = sumBy(rows, r => r._qty), A = {}; ketAgg(rows).forEach(x => A[x.k] = x);
+  const defs = [
+    {f:`SUM(${QR})`, v:tq, fmt:'#,##0" PCS"'}, {f:`SUM(${TR})`, v:tn, fmt:'#,##0.00" KG"'}, {f:`COUNT($A$${H + 1}:$A$${last})`, v:rows.length, fmt:'#,##0" BARIS"'}];
+  if (tab === 'close'){
+    const K = `TRIM(UPPER(${rng('ketint')}))`, M = `(${K}="MASUK")`, D = `(LEFT(${K},9)="DESTROYED")`, Ac = `((${K}="DESTROY")+(${K}="ACC DESTROY"))`, P = `(LEFT(${K},9)="PENGAJUAN")`;
+    const sisaV = tn - A.MASUK.v - A.DESTROYED.v, sisaQ = tq - A.MASUK.q - A.DESTROYED.q, sisaN = rows.length - A.MASUK.n - A.DESTROYED.n;
+    const kartu = (cond, v, q, n, extra) => ({cond, v, q, n, extra});
+    const list = [kartu(`(1-${M}-${D})`, sisaV, sisaQ, sisaN), kartu(M, A.MASUK.v, A.MASUK.q, A.MASUK.n), kartu(`(${P}+${Ac}+${D})`, A.PD.v, A.PD.q, A.PD.n, ['Sisa Pengajuan', P]),
+      kartu(`(${Ac}+${D})`, A.ACC.v, A.ACC.q, A.ACC.n, ['Sisa ACC', Ac]), kartu(D, A.DESTROYED.v, A.DESTROYED.q, A.DESTROYED.n), kartu(`(1-${M}-${D}-${Ac}-${P})`, A.SISA.v, A.SISA.q, A.SISA.n)];
+    list.forEach((k, i) => { const a = 1 + (3 + i) * span, val = `${kolom(a)}5`, total = `SUM(${TR})`;
+      const note = `${cnt(k.cond)}&" baris · "&FIXED(${sp(k.cond, QR)},0)&" PCS · "&FIXED(IF(${total}=0,0,${val}/${total}*100),1)&"%"` + (k.extra ? `&" | ${k.extra[0]} "&FIXED(${sp(k.extra[1], TR)},2)&" KG"` : '');
+      defs.push({f:sp(k.cond, TR), v:k.v, fmt:'#,##0.00" KG"', note, noteV:cards[3 + i].n}); });
+  }
+  defs.forEach((d, i) => { const a = 1 + i * span, c5 = ws.getCell(5, a); c5.value = fx(d.f, d.v); c5.numFmt = d.fmt;
+    if (d.note) ws.getCell(6, a).value = fx(d.note, d.noteV); });
+}
+function xlSheet(wb, tab, rows, sheetName, fm){
+  const cols = COLS[tab], ds = state.data[tab], n = cols.length + 1, color = tab === 'out' ? 'FFF59E0B' : 'FF0D9488', H = 8, last = H + rows.length;
+  const ws = wb.addWorksheet(sheetName || NAMES[tab]);
+  if (fm) ws.properties.tabColor = {argb:color};   /* fm = mode rumus (Excel Barang Over): tab sheet berwarna */
   ws.mergeCells(1, 1, 1, n); Object.assign(ws.getCell(1, 1), {value: ds.title || NAMES[tab], font: {bold:true, size:14}});
   ws.mergeCells(2, 1, 2, n); Object.assign(ws.getCell(2, 1), {value: 'DEPARTEMEN GUDANG BARANG JADI · Dicetak ' + todayLong(), font: {size:10, color:{argb:'FF64748B'}}});
   const cards = sumCards(tab, rows), span = Math.max(1, Math.min(2, Math.floor(n / cards.length)));
@@ -1714,15 +1738,17 @@ function xlSheet(wb, tab, rows){
     [[4, c.l.toUpperCase(), {bold:true, size:8, color:{argb:'FFFFFFFF'}}, fill(argb)], [5, c.v + ' ' + c.u, {bold:true, size:13, color:{argb}}, fill('FFF8FAFC')], [6, c.n, {size:8, color:{argb:'FF64748B'}}, fill('FFF8FAFC')]]
       .forEach(([ri, v, font, fl]) => { if (b > a) ws.mergeCells(ri, a, ri, b); Object.assign(ws.getCell(ri, a), {value:v, font, fill:fl, alignment:{horizontal:'center', vertical:'middle', wrapText:true}});
         for (let k = a; k <= b; k++) ws.getCell(ri, k).border = {top:{style:'thin', color:{argb:'FFE2E8F0'}}, bottom:{style:'thin', color:{argb:'FFE2E8F0'}}, left:k === a ? {style:'thin', color:{argb:'FFE2E8F0'}} : undefined, right:k === b ? {style:'thin', color:{argb:'FFE2E8F0'}} : undefined}; }); });
+  if (fm) kartuRumus(ws, tab, rows, cards, span, cols, H, last);
   ws.getRow(5).height = 22; ws.getRow(6).height = 26;
-  const H = 8, hr = ws.getRow(H); hr.height = 22;
+  const hr = ws.getRow(H); hr.height = 22;
   ['No', ...cols.map(c => c.l)].forEach((h, i) => Object.assign(hr.getCell(i + 1), {value:h, font:{bold:true, color:{argb:'FFFFFFFF'}}, fill:fill(color), alignment:{horizontal:'center', vertical:'middle'}}));
   const qi = cols.findIndex(c => c.k === 'qty') + 2;
   rows.forEach((r, i) => { const row = ws.getRow(H + 1 + i); row.getCell(1).value = i + 1;
     cols.forEach((c, j) => { const cell = row.getCell(j + 2);
-      if (NUMFMT[c.k]){ cell.value = num(r[c.k]) || null; cell.numFmt = NUMFMT[c.k]; } else cell.value = r[c.k] || '';
+      if (fm && c.k === 'tonase'){ const rr = H + 1 + i; cell.value = {formula:`${kolom(cols.findIndex(x => x.k === 'berat') + 2)}${rr}*${kolom(cols.findIndex(x => x.k === 'qty') + 2)}${rr}`, result:r._ton}; cell.numFmt = NUMFMT.tonase; }
+      else if (NUMFMT[c.k]){ cell.value = num(r[c.k]) || null; cell.numFmt = NUMFMT[c.k]; } else cell.value = r[c.k] || '';
       cell.border = {bottom:{style:'hair', color:{argb:'FFCBD5E1'}}}; if (i % 2) cell.fill = fill('FFF8FAFC'); }); });
-  const last = H + rows.length, tr = ws.getRow(last + 1);
+  const tr = ws.getRow(last + 1);
   tr.getCell(1).value = 'TOTAL';
   ['qty', 'tonase'].forEach(k => { const ci = cols.findIndex(c => c.k === k) + 2, L = ws.getColumn(ci).letter;
     Object.assign(tr.getCell(ci), {value:{formula:`SUM(${L}${H + 1}:${L}${last})`, result:sumBy(rows, r => k === 'qty' ? r._qty : r._ton)}, numFmt:NUMFMT[k]}); });
@@ -1847,11 +1873,70 @@ function xlSummary(wb){
   table('Tonase per Shift' + scopeSfx(), ['Shift', 'Tonase (KG)'], d.shift.map(x => [x.k, x.v]));
   [38, 18, 16, 16].forEach((w, i) => ws.getColumn(i + 1).width = w);
 }
+/* ----- Excel: lembar Monitoring per periode (sama dengan menu di tab WO Close) ----- */
+function xlMonitoring(wb){
+  const keep = {sub:state.sub, per:state.subPer, month:state.subMonth};
+  try{
+    [{sub:'onim'}, ...subPeriods().map(p => ({sub:'week', per:p.per}))].forEach(pr => {
+      state.sub = pr.sub; if (pr.per) state.subPer = pr.per; state.subMonth = '';
+      const rows = scopeRows(); if (!rows.length) return;
+      const on = pr.sub === 'onim', gs = subGroups(rows), name = subLbl();
+      const ws = wb.addWorksheet(name, {views:[{showGridLines:false}]}), N = 11;
+      [24, 19, 19, 20, 18, 30, 28, 18, 16, 14, 16].forEach((w, i) => ws.getColumn(i + 1).width = w);
+      const line = {style:'thin', color:{argb:'FFE2E8F0'}}, box = {top:line, bottom:line, left:line, right:line};
+      const put = (r, c, v, o = {}) => { const x = ws.getCell(r, c); x.value = v; x.font = {name:'Arial', size:o.s || 10, bold:!!o.b, color:{argb:o.c || 'FF0F172A'}};
+        if (o.bg) x.fill = fill(o.bg); if (o.f) x.numFmt = o.f; x.alignment = {vertical:'middle', horizontal:o.a, wrapText:o.box !== false}; if (o.box !== false) x.border = box; return x; };
+      const band = (r, text, o) => { ws.mergeCells(r, 1, r, N); put(r, 1, text, o); ws.getRow(r).height = o.h; };
+      band(1, name.toUpperCase() + (on ? ' · Per Umur WO' : ' · Mingguan Shift 1/2/3'), {b:true, s:16, c:'FFFFFFFF', bg:'FF0F172A', a:'center', h:30});
+      band(2, 'DEPARTEMEN GUDANG BARANG JADI · WO Close · Dicetak ' + todayLong(), {c:'FF475569', bg:'FFF1F5F9', a:'center', h:18});
+      let r = 4;
+      /* kartu keterangan */
+      const tot = {ton:sumBy(rows, x => x._ton), qty:sumBy(rows, x => x._qty), n:rows.length};
+      const A = k => gs.reduce((a, g) => ({ton:a.ton + g[k].ton, qty:a.qty + g[k].qty, n:a.n + g[k].n}), {ton:0, qty:0, n:0});
+      [...SUBK.map(k => [SUB_L[k], A(k), xArgb(SUB_C[k])]), ['Total', tot, 'FF7C3AED']].forEach(([l, v, col], i) => {
+        put(r, i + 1, l.toUpperCase(), {b:true, s:8, c:'FFFFFFFF', bg:col, a:'center'});
+        put(r + 1, i + 1, v.ton, {b:true, s:13, c:col, a:'center', f:'#,##0.00" KG"'});
+        put(r + 2, i + 1, `${v.n} baris · ${fmtInt(v.qty)} PCS`, {s:8, c:'FF64748B', a:'center'}); });
+      ws.getRow(r).height = 24; ws.getRow(r + 1).height = 24; r += 4;
+      /* grafik */
+      const k = xGroup(1200, 300, gs.map(g => ({k:g.lbl, ...Object.fromEntries(SUBK.map(x => [x, g[x].ton]))})), SUBK.map(x => ({k:x, l:SUB_L[x], c:SUB_C[x]})));
+      ws.addImage(wb.addImage({base64:k.c.toDataURL('image/png'), extension:'png'}), {tl:{col:0, row:r - 1}, ext:{width:1200, height:300}, editAs:'oneCell'});
+      r += 16;
+      /* rekap */
+      put(r++, 1, on ? 'Rekap per Umur WO (Tonase KG)' : 'Rekap per Minggu (Tonase KG)', {b:true, s:12, box:false});
+      const cats = SUBK_ALL, head = [on ? 'Umur WO' : 'Minggu', ...cats.map(c => SUB_L[c]), 'Total'];
+      head.forEach((h, i) => put(r, i + 1, h, {b:true, c:'FFFFFFFF', bg:'FF0D9488', a:'center'})); ws.getRow(r).height = 28; r++;
+      gs.forEach(g => { [g.lbl + (g.sub ? ' (WO ' + g.sub + ')' : ''), ...cats.map(c => g[c].ton), g.tot.ton].forEach((v, i) => put(r, i + 1, v, {f:i ? '#,##0.00' : undefined, b:i === head.length - 1})); r++; });
+      ['Total', ...cats.map(c => A(c).ton), tot.ton].forEach((v, i) => put(r, i + 1, v, {b:true, bg:'FFF1F5F9', f:i ? '#,##0.00' : undefined})); r++;
+      put(r++, 1, 'Pengajuan Destroy = Sisa Pengajuan + ACC Destroy; ACC Destroy = Sisa ACC + Destroyed. Karena bertumpuk, Total bukan jumlah semua kolom.', {s:8, c:'FF64748B', box:false}).alignment = {wrapText:false};
+      r++;
+      /* detail */
+      put(r++, 1, 'Detail Data', {b:true, s:12, box:false});
+      DETCOLS.forEach((c, i) => put(r, i + 1, c[1], {b:true, c:'FFFFFFFF', bg:'FF334155', a:'center'})); r++;
+      rows.forEach((x, n) => { DETCOLS.forEach(([key], i) => { const v = key === '_k' ? KET_L[x._ket] : key === 'qty' ? x._qty : key === 'tonase' ? x._ton : x[key] || '';
+          put(r, i + 1, v, {f:key === 'qty' ? '#,##0' : key === 'tonase' ? '#,##0.00' : undefined, bg:n % 2 ? 'FFF8FAFC' : undefined}); }); r++; });
+      ws.pageSetup = {paperSize:9, orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0, margins:{left:.2, right:.2, top:.3, bottom:.3, header:0, footer:0}};
+    });
+  } finally { state.sub = keep.sub; state.subPer = keep.per; state.subMonth = keep.month; }
+}
+/* Excel Barang Over: 1 file, 2 lembar (WO CLOSE - INT, WO OS - PPC), isi seperti Excel Detail */
+/* baris kosong (rumus sumber mengembalikan 0 tanpa WO, tanggal, qty, tonase) tidak ikut diunduh */
+const kosong = r => { const v = x => String(x == null ? '' : x).trim().replace(/^0$/, ''); return !v(r.wo) && !r._date && !v(r.tgl) && !(+r._qty) && !(+r._ton); };
+async function exportBarangOver(){
+  await loadLib(LIB.xl);
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Gudang Barang Jadi';
+  [['close', 'WO CLOSE - INT'], ['out', 'WO OS - PPC']].forEach(([tab, nama]) => { const rows = realRows(tab).filter(r => !kosong(r)).map(r => Object.assign({}, r, {_ton:num(r.berat) * (r._qty || 0)})); if (rows.length) xlSheet(wb, tab, rows, nama, true); });
+  wb.calcProperties.fullCalcOnLoad = true;   /* Excel menghitung ulang semua rumus saat file dibuka */
+  if (!wb.worksheets.length) throw new Error('tidak ada data untuk diekspor');
+  const buf = await wb.xlsx.writeBuffer();
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download = `Barang Over ${new Date().toLocaleDateString('en-GB').replace(/\//g, '-')}.xlsx`;  /* dd-mm-yyyy */ document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 async function exportXlsx(){
   await loadLib(LIB.xl);
   const wb = new ExcelJS.Workbook(); wb.creator = 'Gudang Barang Jadi';
-  if (state.tab === 'report'){ xlDashboard(wb); xlSummary(wb); ['out', 'close'].forEach(t => xlSheet(wb, t, realRows(t))); }
-  else { const rows = filtered().filter(r => !r._note); if (!rows.length) throw new Error('tidak ada data untuk diekspor'); xlSheet(wb, state.tab, rows); }
+  if (state.tab === 'report'){ xlDashboard(wb); xlSummary(wb); ['out', 'close'].forEach(t => xlSheet(wb, t, realRows(t))); xlMonitoring(wb); }
+  else { const rows = filtered().filter(r => !r._note); if (!rows.length) throw new Error('tidak ada data untuk diekspor'); xlSheet(wb, state.tab, rows); if (state.tab === 'close') xlMonitoring(wb); }
   const buf = await wb.xlsx.writeBuffer();
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
   a.download = fname('xlsx'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -2269,8 +2354,219 @@ $('subMonth').addEventListener('change', e => { state.subMonth = e.target.value;
 let subT; $('subQ').addEventListener('input', e => { clearTimeout(subT); subT = setTimeout(() => { state.subQ = e.target.value.trim(); renderSub(); }, 120); });
 
 $('btnXlsx').addEventListener('click', e => busy(e.currentTarget, exportXlsx));
+$('btnBarangOver').addEventListener('click', e => busy(e.currentTarget, exportBarangOver));
 $('btnPdfAll').addEventListener('click', e => busy(e.currentTarget, pdfAll));
 $('btnPdf').addEventListener('click', e => busy(e.currentTarget, () => state.tab === 'report' ? pdfReport() : (state.tab === 'close' && state.sub !== 'all') ? pdfSub() : pdfData()));
+
+/* ===== Excel Ringkas: saldo stok over (OS & Close terpisah) + monitoring bulanan ===== */
+const serial = ts => { const d = new Date(ts); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 864e5) + 25569; };
+const dt = n => new Date(Math.round((n - 25569) * 864e5));
+const BLN = ['JAN','FEB','MAR','APR','MEI','JUN','JUL','AGU','SEP','OKT','NOV','DES'];
+const kolom = n => (n > 26 ? String.fromCharCode(64 + Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + (n - 1) % 26);
+const fx = (formula, result) => ({formula, result});
+const MAXR = 10000;
+
+/* lembar DBS: seluruh data seperti aslinya + kolom bantu berumus */
+function lembarDBS(wb, ws, tab){
+  const cols = COLS[tab], L = {}, head = ['No', ...cols.map(c => c.l)], bantu = [['ket','Keterangan'], ['hit','Tgl Hitung'], ['mgData','Minggu Data'], ['mgT','Minggu Tambah'], ['mgK','Minggu Keluar'], ['per','Periode Mtr']];
+  cols.forEach((c, i) => L[c.k] = kolom(i + 2)); bantu.forEach(([k, l], i) => { L[k] = kolom(head.length + 1); head.push(l); });
+  head.forEach((h, i) => { Object.assign(ws.getCell(1, i + 1), {value:h, font:{name:'Arial', bold:true, color:{argb:'FFFFFFFF'}}, fill:fill(i <= cols.length ? (tab === 'out' ? 'FFD97706' : 'FF0D9488') : 'FF64748B'), alignment:{vertical:'middle', horizontal:'center'}});
+    ws.getColumn(i + 1).width = i === 0 ? 6 : XW[(cols[i - 1] || {}).k] || 17; });
+  const rows = realRows(tab).map((x, i) => {
+    const n = i + 2, set = (k, v, f) => { const c = ws.getCell(L[k] + n); c.value = v; if (f) c.numFmt = f; return c; };
+    ws.getCell(n, 1).value = i + 1;
+    cols.forEach(c => { if (c.k === 'tgl') set(c.k, x._date ? dt(serial(x._date)) : x.tgl, 'dd mmm yyyy');
+      else if (c.k === 'qty') set(c.k, x._qty, '#,##0'); else if (c.k === 'tonase') set(c.k, x._ton, '#,##0.00');
+      else set(c.k, /^(shift|fit|berat|bulanwo)$/.test(c.k) && /^\d+(\.\d+)?$/.test(x[c.k]) ? +x[c.k] : x[c.k] || ''); });
+    const d = x._date || 0, wi = tab === 'close' ? woIdx(x) : null, hit = d && (wi !== null && wi < monIdx(d) ? new Date(Math.floor(wi / 12), wi % 12, 1).getTime() : d);
+    const ket = tab === 'out' ? 'WO OS' : SUB_L[x._ket], keluar = ket === 'Masuk Gudang' || ket === 'Destroyed', onim = tab === 'close' && isOnim(x);
+    const per = onim ? 'SEP-OKT' : d ? new Date(d).getFullYear() * 100 + new Date(d).getMonth() + 1 : '';
+    const T = L.tgl + n, wk = ts => ts ? dt(serial(weekStart(ts))) : '', wo = L.wo + n;
+    if (tab === 'out') set('ket', ket);
+    else { const k = `TRIM(UPPER(${L.ketint}${n}))`; set('ket', fx(`IF(${k}="MASUK","Masuk Gudang",IF(LEFT(${k},9)="DESTROYED","Destroyed",IF(OR(${k}="DESTROY",${k}="ACC DESTROY"),"Sisa ACC",IF(LEFT(${k},9)="PENGAJUAN","Sisa Pengajuan","Belum Diajukan"))))`, ket)); }
+    const y = `VALUE(MID(${wo},FIND("-",${wo})+1,4))`, m = `VALUE(LEFT(${wo},FIND("-",${wo})-1))`;
+    set('hit', fx(tab === 'out' ? `IF(ISNUMBER(${T}),${T},"")` : `IF(ISNUMBER(${T}),IFERROR(IF(DATE(${y},${m},1)<DATE(YEAR(${T}),MONTH(${T}),1),DATE(${y},${m},1),${T}),${T}),"")`, hit ? dt(serial(hit)) : ''), 'dd mmm yyyy');
+    set('mgData', fx(`IF(ISNUMBER(${T}),${T}-WEEKDAY(${T},3),"")`, wk(d)), 'dd mmm yyyy');
+    set('mgT', fx(`IF(ISNUMBER(${L.hit}${n}),${L.hit}${n}-WEEKDAY(${L.hit}${n},3),"")`, wk(hit)), 'dd mmm yyyy');
+    set('mgK', fx(`IF(AND(ISNUMBER(${T}),OR(${L.ket}${n}="Masuk Gudang",${L.ket}${n}="Destroyed")),${T}-WEEKDAY(${T},3),"")`, keluar ? wk(d) : ''), 'dd mmm yyyy');
+    set('per', fx(tab === 'out' || !L.shift ? `IF(ISNUMBER(${T}),YEAR(${T})*100+MONTH(${T}),"")` : `IF(ISNUMBER(SEARCH("ONIM",${L.shift}${n})),"SEP-OKT",IF(ISNUMBER(${T}),YEAR(${T})*100+MONTH(${T}),""))`, per));
+    return {qty:x._qty, ton:x._ton, ket, d, mgData:d && weekStart(d), mgT:hit && weekStart(hit), mgK:d && keluar && weekStart(d), per, raw:x};
+  });
+  ws.views = [{state:'frozen', ySplit:1, xSplit:1}]; ws.autoFilter = `A1:${kolom(head.length)}${rows.length + 1}`;
+  const r = k => `'${ws.name}'!$${L[k]}$2:$${L[k]}$${MAXR}`;
+  return {rows, r};
+}
+
+/* satu lembar laporan (ringkas atau monitoring) */
+const romawi = n => { let r = ''; [[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']].forEach(([v, c]) => { while (n >= v){ r += c; n -= v; } }); return r; };
+function lembarLaporan(ws, o){
+  const {D, close, weeks, per} = o, ln = {style:'thin', color:{argb:'FFCBD5E1'}};
+  [30, 24, 24, 24, 24, 24, per !== undefined ? 32 : 26].forEach((w, i) => ws.getColumn(i + 1).width = w);
+  if (per !== undefined) [32, 16, 16, 12, 14].forEach((w, i) => ws.getColumn(8 + i).width = w);  /* cukup lebar untuk angka KPI besar (hindari ####) */
+  const put = (r, c, v, s = {}) => { const x = ws.getCell(r, c); x.value = v; x.font = {name:'Arial', size:s.s || 10, bold:!!s.b, color:{argb:s.c || 'FF0F172A'}};
+    if (s.bg) x.fill = fill(s.bg); if (s.f) x.numFmt = s.f; x.alignment = {vertical:'middle', horizontal:s.a, wrapText:!!s.w}; if (s.box !== false) x.border = {top:ln, bottom:ln, left:ln, right:ln}; return x; };
+  const band = (r, v, s) => { ws.mergeCells(r, 1, r, 7); put(r, 1, v, s); if (s.h) ws.getRow(r).height = s.h; };
+  const wIdx = new Map(weeks.map((w, i) => [w, i]));
+  const hitung = m => {
+    const q = x => m === 'qty' ? x.qty : x.ton, W = weeks.map(k => ({k, add:0, masuk:0, dest:0})); let open = o.open ? o.open[m] : 0;
+    D.rows.forEach(x => { if (per !== undefined && x.per !== per) return;
+      const t = per !== undefined ? x.mgData : x.mgT; if (!t) return;
+      if (wIdx.has(t)) W[wIdx.get(t)].add += q(x); else if (per === undefined && t < weeks[0]) open += q(x);
+      if (x.mgK){ if (wIdx.has(x.mgK)) W[wIdx.get(x.mgK)][x.ket === 'Masuk Gudang' ? 'masuk' : 'dest'] += q(x); else if (per === undefined && x.mgK < weeks[0]) open -= q(x); } });
+    let cur = open; W.forEach(w => { w.awal = cur; cur += w.add - w.masuk - w.dest; w.akhir = cur; });
+    return {W, open, end:cur};
+  };
+  const K = hitung('ton'), Q = hitung('qty'), n = weeks.length;
+  const defs = [['awal','Stock Awal'], ['add','Tambah'], ...(close ? [['masuk','Masuk Gudang'], ['dest','Destroyed']] : []), ['akhir', close ? 'Sisa di Gudang' : 'Stock WO OS'], ['delta','Naik / Turun']];
+  const C = {}; defs.forEach(([k], i) => C[k] = kolom(i + 2));
+  const tabel = (top, title, R, m, fmt) => {
+    const f = top + 2, l = f + n - 1, t = l + 1, src = D.r(m === 'qty' ? 'qty' : 'tonase'), P = per !== undefined ? `,${D.r('per')},${typeof per === 'string' ? `"${per}"` : per}` : '';
+    const sumif = (mg, a, ket) => `SUMIFS(${src},${D.r(mg)},${a}${ket ? `,${D.r('ket')},"${ket}"` : ''}${P})`;
+    band(top, title, {b:true, s:12, box:false});
+    ['Minggu ke- (mulai Senin)', ...defs.map(d => d[1])].forEach((h, i) => put(top + 1, i + 1, h, {b:true, c:'FFFFFFFF', bg:close ? 'FF0D9488' : 'FFD97706', a:'center'}));
+    R.W.forEach((w, i) => { const r = f + i, s = {f:fmt, bg:i % 2 ? 'FFF8FAFC' : undefined};
+      put(r, 1, dt(serial(w.k)), {...s, f:`"(${romawi(i + 1)}) "dd mmm yyyy`, a:'left'});  /* tanggal tetap, tampilan diawali nomor minggu */
+      let awal; if (i) awal = `${C.akhir}${r - 1}`;
+      else if (o.open) awal = `'${o.open.sheet}'!${o.open.cell[m]}`;
+      else if (per !== undefined) awal = null;
+      else awal = sumif('mgT', `"<"&A${r}`) + (close ? '-' + sumif('mgK', `"<"&A${r}`) : '');
+      const val = {awal:awal === null ? 0 : fx(awal, w.awal), add:fx(sumif(per !== undefined ? 'mgData' : 'mgT', `A${r}`), w.add), masuk:close && fx(sumif('mgK', `A${r}`, 'Masuk Gudang'), w.masuk), dest:close && fx(sumif('mgK', `A${r}`, 'Destroyed'), w.dest),
+        akhir:fx(`${C.awal}${r}+${C.add}${r}` + (close ? `-${C.masuk}${r}-${C.dest}${r}` : ''), w.akhir), delta:fx(`${C.akhir}${r}-${C.awal}${r}`, w.akhir - w.awal)};
+      defs.forEach(([k], j) => put(r, j + 2, val[k], {...s, b:k === 'akhir'})); });
+    const s = {b:true, bg:'FFE2E8F0', f:fmt}, sum = k => R.W.reduce((a, w) => a + w[k], 0);
+    put(t, 1, 'TOTAL', s);
+    defs.forEach(([k], j) => put(t, j + 2, k === 'awal' ? fx(`${C.awal}${f}`, R.open) : k === 'akhir' ? fx(`${C.akhir}${l}`, R.end) : k === 'delta' ? fx(`${C.akhir}${t}-${C.awal}${t}`, R.end - R.open) : fx(`SUM(${C[k]}${f}:${C[k]}${l})`, sum(k)), s));
+    ws.addConditionalFormatting({ref:`${C.delta}${f}:${C.delta}${t}`, rules:[['greaterThan', 'FFDC2626'], ['lessThan', 'FF16A34A']].map(([op, c], i) => ({type:'cellIs', operator:op, formulae:[0], priority:i + 1, style:{font:{color:{argb:c}}}}))});
+    return {f, l, t};
+  };
+  band(1, o.title, {b:true, s:16, c:'FFFFFFFF', bg:'FF0F172A', a:'center', h:30});
+  band(2, o.sub + ' · Dicetak ' + todayLong(), {c:'FF475569', bg:'FFF1F5F9', a:'center', h:18});
+  const kgTop = 13, kg = tabel(kgTop, 'Stock Mingguan - Tonase (KG)', K, 'ton', '#,##0.00;-#,##0.00;0');
+  const col = {awal:'FF64748B', add:'FFF59E0B', masuk:'FF16A34A', dest:'FF7F1D1D', akhir:'FF1688F8'}, cards = defs.filter(d => d[0] !== 'delta');
+  cards.forEach(([k, l], i) => { const v = k === 'awal' ? K.open : k === 'akhir' ? K.end : K.W.reduce((a, w) => a + w[k], 0);
+    put(4, i + 1, l.toUpperCase(), {b:true, s:9, c:'FFFFFFFF', bg:col[k], a:'center'}); put(5, i + 1, fx(`${C[k]}${kg.t}`, v), {b:true, s:14, c:col[k], a:'center', f:'#,##0.00" KG"'}); });
+  /* arah & analisa */
+  const m4 = Math.min(4, n), a4 = kg.l - m4 + 1, base = `${C.awal}${a4}`, end = `${C.akhir}${kg.l}`, bv = K.W[n - m4].awal, last = K.W[n - 1];
+  const arah = bv && Math.abs(K.end - bv) < .05 * Math.abs(bv) ? 'RELATIF TETAP' : K.end > bv ? 'NAIK' : K.end < bv ? 'TURUN' : 'RELATIF TETAP';
+  const ac = cards.length + 1; if (ac < 7) ws.mergeCells(4, ac, 4, 7), ws.mergeCells(5, ac, 5, 7);
+  put(4, ac, 'ARAH (4 MINGGU)', {b:true, s:9, c:'FFFFFFFF', bg:'FF334155', a:'center'});
+  put(5, ac, fx(`IF(AND(${base}<>0,ABS(${end}-${base})<0.05*ABS(${base})),"RELATIF TETAP",IF(${end}>${base},"NAIK",IF(${end}<${base},"TURUN","RELATIF TETAP")))`, arah), {b:true, s:14, a:'center'});
+  ws.getRow(4).height = 20; ws.getRow(5).height = 30;
+  const F = c => `FIXED(${c},2)&" KG"`, four = K.W.slice(-4), s4 = k => four.reduce((a, w) => a + w[k], 0);
+  const out = close ? `SUM(${C.masuk}${a4}:${C.dest}${kg.l})` : '0', outLast = close ? `${C.masuk}${kg.l}+${C.dest}${kg.l}` : '0';
+  band(7, 'ANALISA', {b:true, s:12, box:false});
+  [[`"• Arah ${m4} minggu terakhir: "&${kolom(ac)}5&". Stock dari "&${F(base)}&" menjadi "&${F(end)}&"."`, `• Arah ${m4} minggu terakhir: ${arah}. Stock dari ${fmtDec(bv)} KG menjadi ${fmtDec(K.end)} KG.`],
+   [`"• Periode itu: tambah "&${F(`SUM(${C.add}${a4}:${C.add}${kg.l})`)}&", keluar "&${F(out)}&"."`, `• Periode itu: tambah ${fmtDec(s4('add'))} KG, keluar ${fmtDec(s4('masuk') + s4('dest'))} KG.`],
+   [`"• Minggu terakhir: tambah "&${F(`${C.add}${kg.l}`)}&", keluar "&${F(outLast)}&", stock "&${F(end)}&"."`, `• Minggu terakhir: tambah ${fmtDec(last.add)} KG, keluar ${fmtDec(last.masuk + last.dest)} KG, stock ${fmtDec(last.akhir)} KG.`]]
+    .forEach(([f, res], i) => band(8 + i, fx(f, res), {w:true, h:24, box:false}));
+  /* grafik: stock (garis) dan keluar-masuk (batang) dipisah supaya batang terbaca */
+  let r = kg.t + 2;
+  const charts = [], cats = weeks.map(serial);
+  const seri = (k, color) => ({col:C[k], head:kgTop + 1, color, vals:K.W.map(w => w[k])});
+  [['line', close ? 'Sisa di Gudang (KG)' : 'Stock WO OS (KG)', [seri('akhir', '1688F8')]],
+   ['bar', close ? 'Tambah, Masuk Gudang, Destroyed per Minggu (KG)' : 'Tambah per Minggu (KG)', [seri('add', 'F59E0B'), ...(close ? [seri('masuk', '16A34A'), seri('dest', '7F1D1D')] : [])]]].forEach(([type, title, series]) => {
+    charts.push({type, title, series, row:r, first:kg.f, last:kg.l, cats, sheet:ws.name}); r += 17; });
+  const q = tabel(r, 'Stock Mingguan - Qty (PCS)', Q, 'qty', '#,##0;-#,##0;0'); r = q.t + 2;
+  if (close){
+    band(r++, 'Rincian status (KG)', {b:true, s:12, box:false}); put(r, 1, 'Keterangan', {b:true, bg:'FFE2E8F0'}); put(r, 2, 'Tonase', {b:true, bg:'FFE2E8F0'}); r++;
+    const P = per !== undefined ? `,${D.r('per')},${typeof per === 'string' ? `"${per}"` : per}` : '';
+    ['Masuk Gudang', 'Destroyed', 'Belum Diajukan', 'Sisa Pengajuan', 'Sisa ACC'].forEach(k => { put(r, 1, k);
+      put(r, 2, fx(`SUMIFS(${D.r('tonase')},${D.r('ket')},A${r}${P})`, sumBy(D.rows.filter(x => x.ket === k && (per === undefined || x.per === per)), x => x.ton)), {f:'#,##0.00'}); r++; });
+    /* Total Pengajuan Destroy = Sisa Pengajuan + Sisa ACC + Destroyed; Total ACC Destroy = Sisa ACC + Destroyed */
+    const tk = k => sumBy(D.rows.filter(x => x.ket === k && (per === undefined || x.per === per)), x => x.ton);
+    const rDes = r - 4, rSP = r - 2, rACC = r - 1, vACC = tk('Sisa ACC') + tk('Destroyed'), vPD = tk('Sisa Pengajuan') + vACC;
+    put(r, 3, '= Sisa ACC + Destroyed', {s:9, c:'FF64748B', box:false}); put(r, 1, 'Total ACC Destroy', {b:true}); put(r, 2, fx(`B${rACC}+B${rDes}`, vACC), {f:'#,##0.00', b:true}); r++;
+    put(r, 3, '= Sisa Pengajuan + Total ACC Destroy', {s:9, c:'FF64748B', box:false}); put(r, 1, 'Total Pengajuan Destroy', {b:true}); put(r, 2, fx(`B${rSP}+B${r - 1}`, vPD), {f:'#,##0.00', b:true}); r++;
+    r++;
+  }
+  /* detail data per lembar monitoring: baris asli yang masuk periode lembar ini */
+  if (per !== undefined){
+    const det = D.rows.filter(x => x.per === per && x.raw).map((x, i) => ({x, i})).sort((p, q) => (p.x.d || 0) - (q.x.d || 0) || p.i - q.i).map(z => z.x);
+    ws.getCell(r, 1).value = 'Detail Data'; Object.assign(ws.getCell(r, 1), {font:{name:'Arial', bold:true, size:12, color:{argb:'FF0F172A'}}}); r++;
+    ['Tgl', 'Minggu', 'WO', 'Umur WO', 'Keterangan', 'WO In', 'Customer', 'Nama Barang', 'Internal', 'Sales', 'Qty', 'Tonase'].forEach((h, i) => put(r, i + 1, h, {b:true, c:'FFFFFFFF', bg:'FF334155', a:'center'}));
+    const dHead = r; r++;
+    det.forEach((x, n) => { const w = x.raw, bg = n % 2 ? 'FFF8FAFC' : undefined;
+      [[w._date ? dt(serial(w._date)) : w.tgl || '', {f:'dd mmm yyyy', a:'left'}], [wIdx.has(x.mgData) ? romawi(wIdx.get(x.mgData) + 1) : '', {a:'center'}], [w.wo || ''], [w.umur || ''], [KET_L[w._ket] || ''], [w.woin || ''], [w.cust || '', {w:true}], [w.nama || '', {w:true}], [w.internal || ''], [w.sales || ''],
+        [x.qty, {f:'#,##0'}], [x.ton, {f:'#,##0.00'}]].forEach(([v, st = {}], i) => put(r, i + 1, v, {bg, ...st})); r++; });
+    ws.autoFilter = {from:{row:dHead, column:1}, to:{row:Math.max(r - 1, dHead), column:12}};
+    r++;
+  }
+  band(r, o.note, {w:true, h:42, s:9, c:'FF64748B', box:false});
+  ws.pageSetup = {paperSize:9, orientation:'landscape', fitToPage:true, fitToWidth:1, fitToHeight:0, margins:{left:.3, right:.3, top:.3, bottom:.3, header:0, footer:0}};
+  return {charts, open:{sheet:ws.name, cell:{ton:`${C.akhir}${kg.l}`, qty:`${C.akhir}${q.l}`}, ton:K.end, qty:Q.end}};
+}
+const rangeMinggu = list => { if (!list.length) return []; const out = [], last = Math.max(...list);
+  for (const d = new Date(Math.min(...list)); d.getTime() <= last; d.setDate(d.getDate() + 7)) out.push(d.getTime()); return out; };
+
+async function exportRingkas(){
+  await loadLib(LIB.xl); await loadLib(LIB.zip);
+  const wb = new ExcelJS.Workbook(), close = realRows('close'), dated = close.filter(r => r._date);
+  const months = [], lastIdx = Math.max(monIdx(Date.now()), ...dated.filter(r => !isOnim(r)).map(r => monIdx(r._date)));
+  for (let i = BASE_END + 1; i <= lastIdx; i++) months.push(i);
+  const hasCl = dated.length > 0, hasOs = realRows('out').some(r => r._date);
+  if (!hasCl && !hasOs) throw new Error('tidak ada data bertanggal');
+  const onim = dated.some(isOnim), mName = i => 'Mtr.' + BLN[i % 12] + (Math.floor(i / 12) !== 2026 ? ' ' + String(Math.floor(i / 12)).slice(2) : '');
+  const add = (name, color) => wb.addWorksheet(name, {views:[{showGridLines:false}], properties:{tabColor:{argb:color}}});
+  const wsO = hasOs && add('Ringkas OS', 'FFD97706'), wsC = hasCl && add('Ringkas Close', 'FF0D9488');  /* Ringkas OS paling awal; Ringkas Close berdampingan dengan lembar Monitoring */
+  const wsSO = hasCl && onim && add('Mtr.SEP-OKT', 'FF1688F8'), wsM = hasCl ? months.map(i => add(mName(i), 'FF1688F8')) : [];
+  const dbC = hasCl && lembarDBS(wb, wb.addWorksheet('DBS Close'), 'close'), dbO = hasOs && lembarDBS(wb, wb.addWorksheet('DBS OS'), 'out');
+  const charts = [], note = 'Sumber: lembar DBS. Ubah Tonase, Qty, Tanggal, atau Ket. Int di DBS, angka dan grafik ikut berubah. Barang WO bulan lebih lama dihitung sejak awal bulan WO-nya. ';
+  const buat = (ws, o) => { const res = lembarLaporan(ws, o); charts.push(...res.charts); return res; };
+  if (hasCl) buat(wsC, {D:dbC, close:true, title:'RINGKASAN STOK OVER - WO CLOSE', sub:'Gudang Barang Jadi', weeks:rangeMinggu(dbC.rows.filter(x => x.d).map(x => weekStart(x.d))), note});
+  if (hasOs) buat(wsO, {D:dbO, close:false, title:'RINGKASAN STOK OVER - WO OS', sub:'Gudang Barang Jadi', weeks:rangeMinggu(dbO.rows.filter(x => x.d).map(x => weekStart(x.d))), note});
+  if (hasCl){
+    let prev = null; const mnote = 'Monitoring WO Close. Stock awal diambil dari stock akhir lembar monitoring sebelumnya. Mtr.SEP-OKT = baris dengan SHIFT ONIM (termasuk yang sudah keluar); bulan berikutnya = baris non-ONIM sesuai TGL.';
+    if (wsSO) prev = buat(wsSO, {D:dbC, close:true, per:'SEP-OKT', title:'MONITORING SEP-OKT', sub:'WO Close', weeks:rangeMinggu(dbC.rows.filter(x => x.per === 'SEP-OKT' && x.d).map(x => x.mgData)), note:mnote}).open;
+    months.forEach((i, j) => { const per = Math.floor(i / 12) * 100 + i % 12 + 1; let wk = rangeMinggu(dbC.rows.filter(x => x.per === per).map(x => x.mgData));
+      if (!wk.length) wk = [weekStart(new Date(Math.floor(i / 12), i % 12, 1).getTime())];
+      prev = buat(wsM[j], {D:dbC, close:true, per, open:prev, title:'MONITORING ' + BLN[i % 12] + ' ' + Math.floor(i / 12), sub:'WO Close', weeks:wk, note:mnote}).open; });
+  }
+  const buf = await grafikAsli(await wb.xlsx.writeBuffer(), wb.worksheets.map(w => w.name), charts);
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download = `Over-WO_Ringkas_${todayStr()}.xlsx`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ExcelJS tidak bisa membuat grafik: tambahkan grafik asli Excel ke dalam file xlsx */
+async function grafikAsli(buf, names, charts){
+  const z = await JSZip.loadAsync(buf), X = 'http://schemas.openxmlformats.org/', head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  const NS = `xmlns:c="${X}drawingml/2006/chart" xmlns:a="${X}drawingml/2006/main" xmlns:r="${X}officeDocument/2006/relationships"`;
+  const fillX = c => `<a:solidFill><a:srgbClr val="${c}"/></a:solidFill>`, v = (t, x) => `<c:${t} val="${x}"/>`;
+  const cache = (vals, fmt) => `<c:numCache><c:formatCode>${fmt}</c:formatCode>${v('ptCount', vals.length)}${vals.map((n, i) => `<c:pt idx="${i}"><c:v>${n}</c:v></c:pt>`).join('')}</c:numCache>`;
+  const labels = `<c:dLbls><c:numFmt formatCode="#,##0;-#,##0;;" sourceLinked="0"/><c:spPr><a:noFill/></c:spPr><c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="800"/></a:pPr><a:endParaRPr lang="id-ID"/></a:p></c:txPr><c:dLblPos val="POS"/>${v('showLegendKey', 0)}${v('showVal', 1)}${v('showCatName', 0)}${v('showSerName', 0)}${v('showPercent', 0)}${v('showBubbleSize', 0)}</c:dLbls>`;
+  const chartXml = c => {
+    const line = c.type === 'line', ref = col => `'${c.sheet}'!$${col}$${c.first}:$${col}$${c.last}`;
+    const ser = c.series.map((s, i) => `<c:ser>${v('idx', i)}${v('order', i)}<c:tx><c:strRef><c:f>'${c.sheet}'!$${s.col}$${s.head}</c:f></c:strRef></c:tx><c:spPr>${line ? `<a:ln w="38100">${fillX(s.color)}</a:ln>` : fillX(s.color)}</c:spPr>`
+      + (line ? `<c:marker>${v('symbol', 'circle')}${v('size', 7)}<c:spPr>${fillX(s.color)}</c:spPr></c:marker>` : v('invertIfNegative', 0)) + labels.replace('POS', line ? 't' : 'outEnd')
+      + `<c:cat><c:numRef><c:f>${ref('A')}</c:f>${cache(c.cats, 'dd mmm')}</c:numRef></c:cat><c:val><c:numRef><c:f>${ref(s.col)}</c:f>${cache(s.vals, 'General')}</c:numRef></c:val>${line ? v('smooth', 0) : ''}</c:ser>`).join('');
+    const ax = `${v('axId', 1)}${v('axId', 2)}`, ticks = v('majorTickMark', 'out') + v('minorTickMark', 'none');
+    return `${head}<c:chartSpace ${NS}>${v('roundedCorners', 0)}<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1200" b="1"/></a:pPr><a:r><a:rPr lang="id-ID" sz="1200" b="1"/><a:t>${c.title}</a:t></a:r></a:p></c:rich></c:tx>${v('overlay', 0)}</c:title>${v('autoTitleDeleted', 0)}<c:plotArea><c:layout/>`
+      + (line ? `<c:lineChart>${v('grouping', 'standard')}${v('varyColors', 0)}${ser}${v('marker', 1)}${ax}</c:lineChart>` : `<c:barChart>${v('barDir', 'col')}${v('grouping', 'clustered')}${v('varyColors', 0)}${ser}${v('gapWidth', 60)}${ax}</c:barChart>`)
+      + `<c:catAx>${v('axId', 1)}<c:scaling>${v('orientation', 'minMax')}</c:scaling>${v('delete', 0)}${v('axPos', 'b')}<c:numFmt formatCode="dd mmm" sourceLinked="0"/>${ticks}${v('tickLblPos', 'low')}${v('crossAx', 2)}${v('auto', 0)}${v('lblAlgn', 'ctr')}${v('lblOffset', 100)}${v('noMultiLvlLbl', 0)}</c:catAx>`
+      + `<c:valAx>${v('axId', 2)}<c:scaling>${v('orientation', 'minMax')}</c:scaling>${v('delete', 0)}${v('axPos', 'l')}<c:majorGridlines><c:spPr><a:ln>${fillX('E2E8F0')}</a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="#,##0" sourceLinked="0"/>${ticks}${v('tickLblPos', 'nextTo')}${v('crossAx', 1)}${v('crosses', 'autoZero')}${v('crossBetween', 'between')}</c:valAx>`
+      + `</c:plotArea><c:legend>${v('legendPos', 'b')}${v('overlay', 0)}</c:legend>${v('plotVisOnly', 1)}</c:chart></c:chartSpace>`;
+  };
+  const rel = (id, type, target) => `<Relationship Id="${id}" Type="${X}officeDocument/2006/relationships/${type}" Target="${target}"/>`;
+  const rels = body => `${head}<Relationships xmlns="${X}package/2006/relationships">${body}</Relationships>`;
+  let types = '', no = 0;
+  for (let s = 0; s < names.length; s++){
+    const list = charts.filter(c => c.sheet === names[s]); if (!list.length) continue;
+    const d = s + 1; let anchors = '', dr = '';
+    list.forEach((c, i) => { no++;
+      z.file(`xl/charts/chart${no}.xml`, chartXml(c)); dr += rel('rId' + (i + 1), 'chart', `../charts/chart${no}.xml`);
+      anchors += `<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${c.row - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>7</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${c.row + 15}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Grafik ${i + 1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${X}drawingml/2006/chart"><c:chart r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+      types += `<Override PartName="/xl/charts/chart${no}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`; });
+    z.file(`xl/drawings/drawing${d}.xml`, `${head}<xdr:wsDr xmlns:xdr="${X}drawingml/2006/spreadsheetDrawing" ${NS}>${anchors}</xdr:wsDr>`);
+    z.file(`xl/drawings/_rels/drawing${d}.xml.rels`, rels(dr));
+    types += `<Override PartName="/xl/drawings/drawing${d}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`;
+    const rp = `xl/worksheets/_rels/sheet${d}.xml.rels`, link = rel('rIdGrafik', 'drawing', `../drawings/drawing${d}.xml`);
+    z.file(rp, z.file(rp) ? (await z.file(rp).async('string')).replace('</Relationships>', link + '</Relationships>') : rels(link));
+    const sp = `xl/worksheets/sheet${d}.xml`; z.file(sp, (await z.file(sp).async('string')).replace('</worksheet>', '<drawing r:id="rIdGrafik"/></worksheet>'));
+  }
+  const ct = '[Content_Types].xml';
+  z.file(ct, (await z.file(ct).async('string')).replace('</Types>', types + '</Types>'));
+  return z.generateAsync({type:'uint8array', compression:'DEFLATE'});
+}
+$('btnRingkas').addEventListener('click', e => busy(e.currentTarget, exportRingkas));
 
 // tampilkan data cadangan dulu agar halaman langsung terisi, lalu ambil data live
 try{ applyData($('csv-fallback').textContent, 'fallback'); }catch(e){ console.error(e); }
