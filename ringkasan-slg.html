@@ -18,6 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" crossorigin="anonymous">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 /* Chart.js v4.4.4 — disematkan langsung (inline) supaya tidak butuh koneksi ke CDN eksternal */
 /*!
@@ -2840,30 +2841,141 @@ function doPrint(){
   setTimeout(() => window.print(), 80);
 }
 
-/* ================= EXPORT EXCEL ================= */
-function downloadExcel(){
+/* ================= EXPORT EXCEL (rumus + grafik asli) ================= */
+async function downloadExcel(){
   const P = cur(); if (!P) return;
-  if (typeof XLSX === 'undefined'){ showToast('Komponen Excel belum termuat, cek koneksi'); return; }
-  const wb = XLSX.utils.book_new(), C = P.c, t = kg => Math.round(kg);
-  const add = (name, aoa, widths) => { const ws = XLSX.utils.aoa_to_sheet(aoa); if (widths) ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name.slice(0,31)); };
-  add('Ringkasan Bulanan', [['Periode','Σ MC','Customer','Qty (pcs)','Tonase (kg)','Umur Rata-rata (bln)','> 3 bln (kg)','% > 3 bln','Dead > 6 bln (kg)','Σ MC Destroy','Destroy (kg)','% Destroy']]
-    .concat(state.periods.map(p => [p.key, p.c.n, p.c.cusN, p.c.qty, t(p.c.kg), +p.c.age.toFixed(2), t(p.c.slow), +p.c.slowPct.toFixed(2), t(p.c.g[3].kg), p.c.dN, t(p.c.dKg), +p.c.dPct.toFixed(2)])), [10,8,10,12,13,18,13,10,17,13,13,10]);
-  add('Umur ' + P.key, [['Umur Stok','Kelompok','Σ MC','Qty (pcs)','Tonase (kg)','% Tonase','Destroy (kg)']].concat(
-    [[0,0,'0 bulan'],[1,1,'1 bulan'],[2,2,'2 bulan'],[3,3,'3 bulan'],[4,6,'4-6 bulan'],[7,12,'7-12 bulan'],[13,24,'13-24 bulan'],[25,999,'> 24 bulan']].map(([lo,hi,l]) => { const c = calc(P.recs.filter(r => r.um >= lo && r.um <= hi)); return [l, AG[agIdx(lo)].l, c.n, c.qty, t(c.kg), +pctOf(c.kg, C.kg).toFixed(2), t(c.dKg)]; })), [14,12,8,12,13,10,13]);
-  [['internal','Internal'],['sales','Sales'],['customer','Customer']].forEach(([prop, lbl]) => {
-    const g = groupBy(P.recs, prop).sort((a,b) => b.kg - a.kg);
-    add('Per ' + lbl + ' ' + P.key, [[lbl,'Σ MC','Qty (pcs)','Tonase (kg)','Baru (kg)','Normal (kg)','Lama (kg)','Dead (kg)','% > 3 bln','Umur Rata-rata (bln)','Σ MC Destroy','Destroy (kg)','% Destroy','Sisa (kg)']].concat(
-      g.map(o => [o.name, o.n, o.qty, t(o.kg), t(o.g[0]), t(o.g[1]), t(o.g[2]), t(o.g[3]), +o.slowPct.toFixed(2), +o.age.toFixed(2), o.dn, t(o.dkg), +o.dPct.toFixed(2), t(o.sisa)])), [34,8,12,13,11,12,11,11,10,18,13,13,10,12]);
-  });
-  add('SDG ' + P.key, [['Keterangan','Σ MC','Qty (pcs)','Tonase (kg)','% Tonase']].concat(ketAgg(P.recs).map(x => [x.l, x.n, x.qty, t(x.kg), +pctOf(x.kg, C.kg).toFixed(2)])).concat([[], ['Destroy per Kelompok Umur','Σ MC Stok','Stok (kg)','Σ MC Destroy','Destroy (kg)','% Destroy','Sisa (kg)']])
-    .concat(AG.map((a,i) => [a.l + ' ' + a.r, C.g[i].n, t(C.g[i].kg), C.g[i].dN, t(C.g[i].dKg), +pctOf(C.g[i].dKg, C.g[i].kg).toFixed(2), t(C.g[i].kg - C.g[i].dKg)])), [28,12,12,14,14,12,12]);
-  const det = recs => [['SO','WO','Internal','Sales','Customer','MC','Fit','Nama Barang','STS','SO Qty','WO Qty','DO Qty','Qty (pcs)','Tonase (kg)','Tgl Masuk','Umur (bln)','Kelompok','Keterangan']].concat(
-    recs.map(r => [r.so, r.wo, r.internal, r.sales, r.customer, r.mcs, r.fit, r.model, r.sts, r.soQty, r.woQty, r.doQty, r.qty, Math.round(r.kg), r.tgl, r.um, AG[r.ag].l, r.ket]));
-  const dw = [15,15,12,16,34,10,6,38,6,9,9,9,11,11,12,10,11,14];
-  add('Destroy ' + P.key, det(P.dr.slice().sort((a,b) => b.kg - a.kg)), dw);
-  add('Detail ' + P.key, det(P.recs), dw);
-  XLSX.writeFile(wb, 'Ringkasan_SLG_' + P.key + '_' + new Date().toISOString().slice(0,10) + '.xlsx');
+  if (typeof JSZip === 'undefined'){ showToast('Komponen Excel belum termuat, cek koneksi'); return; }
+  const blob = await (await buildXlsx(P, state.periods)).generateAsync({ type:'blob', compression:'DEFLATE' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = 'Laporan_SLG_' + P.key + '_' + new Date().toISOString().slice(0,10) + '.xlsx';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   showToast('Excel berhasil diunduh');
+}
+function buildXlsx(P, periods){
+  const esc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const tidy = s => String(s).trim().replace(/\s+/g,' '), up = s => tidy(s).toUpperCase();
+  const COL = 'ABCDEFGHIJKLMNOPQRS';
+  /* style: 1 judul, 2 header, 3 teks, 4 angka, 5 persen, 6 desimal, 7 catatan, 8 input, 9 total teks, 10 total angka, 11 total persen */
+  const sheet = () => ({ rows:{}, charts:[], set(ref, v, s, f){ const r = +ref.replace(/\D/g,''); (this.rows[r] = this.rows[r] || []).push({ ref, v, s, f }); } });
+  const D = sheet(), R = sheet(), T = sheet();
+
+  const all = [].concat(...periods.map(p => p.recs.map(r => [p.key, r]))), N = all.length + 1;
+  ['Periode','SO','WO','Internal','Sales','Customer','MC','Fit','Nama Barang','STS','SO Qty','WO Qty','DO Qty','Qty (pcs)','Tonase (kg)','Umur (bln)','Kelompok','Keterangan','Status']
+    .forEach((h,i) => D.set(COL[i]+'1', h, 2));
+  all.forEach(([key, r], k) => { const n = k + 2;
+    [key, r.so, r.wo, tidy(r.internal), tidy(r.sales), tidy(r.customer), r.mcs, r.fit, r.model, r.sts, r.soQty, r.woQty, r.doQty, r.qty, r.kg, r.um]
+      .forEach((v,i) => D.set(COL[i]+n, v, i >= 10 ? 4 : 3));
+    D.set('Q'+n, AG[r.ag].l, 3, `IF(P${n}<=1,"Baru",IF(P${n}<=3,"Normal",IF(P${n}<=6,"Lama","Dead Stock")))`);
+    D.set('R'+n, r.ket, 3); D.set('S'+n, KET.find(x => x.k === r.kk).l, 3);
+  });
+
+  const rng = c => `DBS!$${c}$2:$${c}$${N}`, per = `${rng('A')},Ringkasan!$B$3`;
+  const C = P.c, pct = (a,b) => b ? a/b : 0;
+  const table = (S, row, heads) => heads.forEach((h,i) => S.set(COL[i]+row, h, 2));
+  /* tabel: label | jumlah MC | tonase | % | destroy */
+  const group = (S, row, title, col, items) => {
+    table(S, row, [title,'Jumlah MC','Tonase (kg)','% Tonase','Destroy (kg)']);
+    const a = row + 1, z = row + items.length, tot = z + 1;
+    items.forEach((it,i) => { const n = a + i;
+      S.set('A'+n, it.name, 3);
+      S.set('B'+n, it.n, 4, `COUNTIFS(${per},${rng(col)},A${n})`);
+      S.set('C'+n, it.kg, 4, `SUMIFS(${rng('O')},${per},${rng(col)},A${n})`);
+      S.set('D'+n, pct(it.kg, C.kg), 5, `IFERROR(C${n}/SUMIFS(${rng('O')},${per}),0)`);
+      S.set('E'+n, it.dkg, 4, `SUMIFS(${rng('O')},${per},${rng(col)},A${n},${rng('S')},"Destroy")`);
+    });
+    S.set('A'+tot, 'TOTAL', 9);
+    [['B',10,'n'],['C',10,'kg'],['D',11],['E',10,'dkg']].forEach(([c,s,k]) =>
+      S.set(c+tot, k ? items.reduce((t,x) => t + x[k], 0) : pct(items.reduce((t,x) => t + x.kg, 0), C.kg), s, `SUM(${c}${a}:${c}${z})`));
+    return { a, z };
+  };
+  const chart = (S, sn, o) => S.charts.push(Object.assign({ sn }, o));
+
+  R.set('A1', 'LAPORAN STOCK LAMA GUDANG (SLG)', 1);
+  R.set('A2', 'Angka dihitung otomatis dari sheet DBS. Pilih periode di sel kuning.', 7);
+  R.set('A3', 'Periode', 9); R.set('B3', P.key, 8);
+  table(R, 5, ['Indikator','Nilai']);
+  const sum = `SUMIFS(${rng('O')},${per})`, dst = `SUMIFS(${rng('O')},${per},${rng('S')},"Destroy")`;
+  [['Jumlah MC', C.n, 4, `COUNTIFS(${per})`],
+   ['Total Qty (pcs)', C.qty, 4, `SUMIFS(${rng('N')},${per})`],
+   ['Total Tonase (kg)', C.kg, 4, sum],
+   ['Umur rata-rata (bulan)', C.age, 6, `IFERROR(SUMPRODUCT((${rng('A')}=$B$3)*${rng('O')}*${rng('P')})/B8,0)`],
+   ['Tonase umur > 3 bulan (kg)', C.slow, 4, `${sum.slice(0,-1)},${rng('P')},">3")`],
+   ['% umur > 3 bulan', pct(C.slow, C.kg), 5, 'IFERROR(B10/B8,0)'],
+   ['Destroy (kg)', C.dKg, 4, dst],
+   ['% Destroy', pct(C.dKg, C.kg), 5, 'IFERROR(B12/B8,0)']
+  ].forEach(([l,v,s,f],i) => { R.set('A'+(6+i), l, 3); R.set('B'+(6+i), v, s, f); });
+  R.set('A14', 'Kesimpulan: ' + Math.round(pct(C.slow,C.kg)*100) + '% tonase berumur lebih dari 3 bulan.', 9,
+    '"Kesimpulan: "&ROUND(B11*100,0)&"% tonase berumur lebih dari 3 bulan."');
+
+  const g = (col, list) => list.map(name => { const l = P.recs.filter(r => (col === 'Q' ? AG[r.ag].l : KET.find(x => x.k === r.kk).l) === name);
+    return { name, n:l.length, kg:l.reduce((t,r) => t+r.kg, 0), dkg:l.filter(r => r.dest).reduce((t,r) => t+r.kg, 0) }; });
+  const u = group(R, 16, 'Kelompok Umur', 'Q', g('Q', AG.map(a => a.l)));
+  const s = group(R, 23, 'Status Keterangan', 'S', g('S', KET.map(x => x.l)));
+  R.set('A31', 'Baru 0–1 bln, Normal 2–3 bln, Lama 4–6 bln, Dead Stock > 6 bln', 7);
+  table(R, 33, ['Periode','Jumlah MC','Tonase (kg)','Umur > 3 bln (kg)','Destroy (kg)']);
+  periods.forEach((p,i) => { const n = 34 + i, pf = `${rng('A')},A${n}`;
+    R.set('A'+n, p.key, 3); R.set('B'+n, p.c.n, 4, `COUNTIFS(${pf})`);
+    R.set('C'+n, p.c.kg, 4, `SUMIFS(${rng('O')},${pf})`);
+    R.set('D'+n, p.c.slow, 4, `SUMIFS(${rng('O')},${pf},${rng('P')},">3")`);
+    R.set('E'+n, p.c.dKg, 4, `SUMIFS(${rng('O')},${pf},${rng('S')},"Destroy")`);
+  });
+  const last = 33 + periods.length;
+  chart(R, 'Ringkasan', { title:'Tonase per Kelompok Umur (kg)', a:u.a, z:u.z, col:'C', at:0 });
+  chart(R, 'Ringkasan', { title:'Tonase per Status (kg)', a:s.a, z:s.z, col:'C', at:17 });
+  chart(R, 'Ringkasan', { title:'Tren Tonase per Bulan (kg)', a:34, z:last, col:'C', at:34 });
+
+  T.set('A1', '10 BESAR BERDASARKAN TONASE', 1);
+  T.set('A2', 'Daftar nama diambil dari periode ' + P.key + ' saat diunduh.', 7);
+  let row = 4;
+  [['Internal','internal','D'],['Sales','sales','E'],['Customer','customer','F']].forEach(([l,prop,col]) => {
+    const items = groupBy(P.recs.map(r => Object.assign({}, r, { [prop]: tidy(r[prop]) })), prop).sort((a,b) => b.kg - a.kg).slice(0,10);
+    const t = group(T, row, l, col, items); T.rows[t.z+1][0].v = 'TOTAL 10 BESAR';
+    chart(T, "'10 Besar'", { title:'10 Besar ' + l + ' (kg)', a:t.a, z:t.z, col:'C', at:row-1, bar:true });
+    row += 19;
+  });
+
+  const cell = c => { const st = c.s ? ` s="${c.s}"` : '', num = typeof c.v === 'number';
+    if (c.f) return `<c r="${c.ref}"${st}${num ? '' : ' t="str"'}><f>${esc(c.f)}</f><v>${esc(c.v)}</v></c>`;
+    return num ? `<c r="${c.ref}"${st}><v>${c.v}</v></c>` : `<c r="${c.ref}"${st} t="inlineStr"><is><t xml:space="preserve">${esc(c.v)}</t></is></c>`; };
+  const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', M = 'http://schemas.openxmlformats.org/', RN = M+'officeDocument/2006/relationships';
+  const rels = l => X+`<Relationships xmlns="${M}package/2006/relationships">`+l.map(([t,g],i) => `<Relationship Id="rId${i+1}" Type="${RN}/${t}" Target="${g}"/>`).join('')+'</Relationships>';
+  const zip = new JSZip(), names = ['DBS','Ringkasan','10 Besar'];
+  let types = '', cn = 0, dn = 0;
+  const ov = (part, t) => types += `<Override PartName="/xl/${part}" ContentType="application/vnd.openxmlformats-officedocument.${t}+xml"/>`;
+  [D,R,T].forEach((S,i) => {
+    const widths = i === 0 ? [10,15,15,14,18,34,11,7,38,7,10,10,10,11,12,10,12,16,16] : i === 1 ? [30,16,16,18,15] : [40,12,15,11,15];
+    const body = Object.keys(S.rows).sort((a,b) => a-b).map(r => `<row r="${r}">${S.rows[r].map(cell).join('')}</row>`).join('');
+    const view = i === 0 ? '<pane ySplit="1" topLeftCell="A2" state="frozen"/>' : '';
+    zip.file(`xl/worksheets/sheet${i+1}.xml`, X+`<worksheet xmlns="${M}spreadsheetml/2006/main" xmlns:r="${RN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"${i ? ' showGridLines="0"' : ''}${i === 1 ? ' tabSelected="1"' : ''}>${view}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w,k) => `<col min="${k+1}" max="${k+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData>`
+      + (i === 0 ? `<autoFilter ref="A1:S${N}"/>` : '')
+      + (i === 1 ? `<dataValidations count="1"><dataValidation type="list" sqref="B3"><formula1>$A$34:$A$${last}</formula1></dataValidation></dataValidations>` : '')
+      + '<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/>'
+      + (S.charts.length ? '<drawing r:id="rId1"/>' : '') + '</worksheet>');
+    ov(`worksheets/sheet${i+1}.xml`, 'spreadsheetml.worksheet');
+    if (!S.charts.length) return;
+    dn++; zip.file(`xl/worksheets/_rels/sheet${i+1}.xml.rels`, rels([['drawing', `../drawings/drawing${dn}.xml`]]));
+    let anchors = ''; const links = [];
+    S.charts.forEach((h,k) => {
+      cn++; links.push(['chart', `../charts/chart${cn}.xml`]);
+      anchors += `<xdr:twoCellAnchor><xdr:from><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${h.at}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>15</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${h.at+16}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${k+2}" name="Grafik ${k+1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${M}drawingml/2006/chart"><c:chart xmlns:c="${M}drawingml/2006/chart" r:id="rId${k+1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+      const val = c => { const out = []; for (let n = h.a; n <= h.z; n++) out.push(S.rows[n].find(x => x.ref === c+n).v); return out; };
+      const cache = (tag, list) => `<c:${tag}Cache><c:ptCount val="${list.length}"/>${list.map((v,j) => `<c:pt idx="${j}"><c:v>${esc(v)}</c:v></c:pt>`).join('')}</c:${tag}Cache>`;
+      zip.file(`xl/charts/chart${cn}.xml`, X+`<c:chartSpace xmlns:c="${M}drawingml/2006/chart" xmlns:a="${M}drawingml/2006/main"><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1200" b="1"/></a:pPr><a:r><a:rPr lang="id-ID" sz="1200" b="1"/><a:t>${esc(h.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:barChart><c:barDir val="${h.bar ? 'bar' : 'col'}"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="2F5597"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/><c:dLbls><c:numFmt formatCode="#,##0" sourceLinked="0"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls><c:cat><c:strRef><c:f>${h.sn}!$A$${h.a}:$A$${h.z}</c:f>${cache('str', val('A'))}</c:strRef></c:cat><c:val><c:numRef><c:f>${h.sn}!$${h.col}$${h.a}:$${h.col}$${h.z}</c:f>${cache('num', val(h.col))}</c:numRef></c:val></c:ser><c:gapWidth val="60"/><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="${h.bar ? 'maxMin' : 'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${h.bar ? 'l' : 'b'}"/><c:numFmt formatCode="General" sourceLinked="0"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="${h.bar ? 't' : 'l'}"/><c:crossAx val="1"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>`);
+      ov(`charts/chart${cn}.xml`, 'drawingml.chart');
+    });
+    zip.file(`xl/drawings/drawing${dn}.xml`, X+`<xdr:wsDr xmlns:xdr="${M}drawingml/2006/spreadsheetDrawing" xmlns:a="${M}drawingml/2006/main" xmlns:r="${RN}">${anchors}</xdr:wsDr>`);
+    zip.file(`xl/drawings/_rels/drawing${dn}.xml.rels`, rels(links)); ov(`drawings/drawing${dn}.xml`, 'drawing');
+  });
+  const font = (sz, color, extra) => `<font>${extra||''}<sz val="${sz}"/><color rgb="FF${color}"/><name val="Arial"/></font>`;
+  const fill = c => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/></patternFill></fill>`;
+  const xf = (num, f, fl, b) => `<xf numFmtId="${num}" fontId="${f}" fillId="${fl}" borderId="${b}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`;
+  zip.file('xl/styles.xml', X+`<styleSheet xmlns="${M}spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts><fonts count="5">${font(10,'000000')}${font(15,'1F3864','<b/>')}${font(10,'FFFFFF','<b/>')}${font(9,'666666','<i/>')}${font(10,'000000','<b/>')}</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('1F3864')}${fill('FFF2CC')}${fill('D9E1F2')}</fills><borders count="2"><border/><border>${['left','right','top','bottom'].map(x => `<${x} style="thin"><color rgb="FFBFBFBF"/></${x}>`).join('')}</border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="12">${xf(0,0,0,0)}${xf(0,1,0,0)}${xf(0,2,2,1)}${xf(0,0,0,1)}${xf(3,0,0,1)}${xf(164,0,0,1)}${xf(2,0,0,1)}${xf(0,3,0,0)}${xf(0,4,3,1)}${xf(0,4,4,1)}${xf(3,4,4,1)}${xf(164,4,4,1)}</cellXfs></styleSheet>`);
+  ov('styles.xml', 'spreadsheetml.styles'); ov('workbook.xml', 'spreadsheetml.sheet.main');
+  zip.file('xl/workbook.xml', X+`<workbook xmlns="${M}spreadsheetml/2006/main" xmlns:r="${RN}"><bookViews><workbookView activeTab="1"/></bookViews><sheets>${names.map((n,i) => `<sheet name="${n}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="0" hidden="1">DBS!$A$1:$S$${N}</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', rels(names.map((n,i) => ['worksheet', `worksheets/sheet${i+1}.xml`]).concat([['styles','styles.xml']])));
+  zip.file('_rels/.rels', rels([['officeDocument','xl/workbook.xml']]));
+  zip.file('[Content_Types].xml', X+`<Types xmlns="${M}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${types}</Types>`);
+  return zip;
 }
 
 /* ================= PROMPT ANALISA AI ================= */
