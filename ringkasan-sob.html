@@ -18,6 +18,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" crossorigin="anonymous">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 /* Chart.js v4.4.4 — disematkan langsung (inline) supaya tidak butuh koneksi ke CDN eksternal */
 /*!
@@ -2775,35 +2776,182 @@ function doPrint(){
 }
 
 /* ================= EXPORT EXCEL ================= */
-function downloadExcel(){
+async function downloadExcel(){
   const P = cur(); if (!P) return;
-  if (typeof XLSX === 'undefined'){ showToast('Komponen Excel belum termuat, cek koneksi'); return; }
-  const wb = XLSX.utils.book_new(), C = P.c, t = kg => Math.round(kg);
-  const add = (name, aoa, widths) => { const ws = XLSX.utils.aoa_to_sheet(aoa); if (widths) ws['!cols'] = widths.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name.slice(0,31)); };
-  add('Ringkasan Bulanan', [['Periode','Σ MC','Customer','Qty (pcs)','Tonase (kg)','Umur Rata-rata (bln)','> 3 bln (kg)','% > 3 bln','Dead > 6 bln (kg)','Kirim (label)','Kirim (kg)','Target Kirim (kg)','% Kirim vs Target']]
-    .concat(state.periods.map(p => [p.key, p.c.n, p.c.cusN, p.c.qty, t(p.c.kg), +p.c.age.toFixed(2), t(p.c.slow), +p.c.slowPct.toFixed(2), t(p.c.g[3].kg), p.kirimLabel, t(p.kirimKg), t(p.kirimTarget), +pctOf(p.kirimKg, p.kirimTarget).toFixed(2)])), [10,8,10,12,13,18,13,10,17,12,12,15,16]);
-  add('Umur ' + P.key, [['Umur Stok','Kelompok','Σ MC','Qty (pcs)','Tonase (kg)','% Tonase']].concat(
-    [[0,0,'0 bulan'],[1,1,'1 bulan'],[2,2,'2 bulan'],[3,3,'3 bulan'],[4,6,'4-6 bulan'],[7,12,'7-12 bulan'],[13,24,'13-24 bulan'],[25,999,'> 24 bulan']].map(([lo,hi,l]) => { const c = calc(P.recs.filter(r => r.um >= lo && r.um <= hi)); return [l, AG[agIdx(lo)].l, c.n, c.qty, t(c.kg), +pctOf(c.kg, C.kg).toFixed(2)]; })), [14,12,8,12,13,10]);
-  /* Internal tidak lagi punya data kiriman sendiri (kiriman kini dari sheet terpisah, direkap per Sales). */
-  add('Per Internal ' + P.key, [['Internal','Σ MC','Qty (pcs)','Tonase (kg)','Baru (kg)','Normal (kg)','Lama (kg)','Dead (kg)','% > 3 bln','Umur Rata-rata (bln)']].concat(
-    groupBy(P.recs, 'internal').sort((a,b) => b.kg - a.kg).map(o => [o.name, o.n, o.qty, t(o.kg), t(o.g[0]), t(o.g[1]), t(o.g[2]), t(o.g[3]), +o.slowPct.toFixed(2), +o.age.toFixed(2)])), [34,8,12,13,11,12,11,11,10,18]);
-  [['sales','Sales'],['customer','Customer']].forEach(([prop, lbl]) => {
-    const g = groupBy(P.recs, prop, P.kirim).sort((a,b) => b.kg - a.kg);
-    add('Per ' + lbl + ' ' + P.key, [[lbl,'Σ MC','Qty (pcs)','Tonase (kg)','Baru (kg)','Normal (kg)','Lama (kg)','Dead (kg)','% > 3 bln','Umur Rata-rata (bln)','Kirim (kg)','% Kirim']].concat(
-      g.map(o => [o.name, o.n, o.qty, t(o.kg), t(o.g[0]), t(o.g[1]), t(o.g[2]), t(o.g[3]), +o.slowPct.toFixed(2), +o.age.toFixed(2), t(o.kirim), +o.kPct.toFixed(2)])), [34,8,12,13,11,12,11,11,10,18,11,9]);
-  });
-  /* Rekap kiriman per sales per bulan, dari sheet kiriman terpisah (tahun berjalan periode ini). */
-  const skr = buildSalesKirimRows(P);
-  add('Kirim per Sales-Bulan ' + P.y, [['Sales'].concat(MONTH_ID, ['Total (kg)'])]
-    .concat(skr.rows.map(o => [o.name].concat(o.m.map(v => t(v))).concat([t(o.total)])))
-    .concat([['Total'].concat(skr.totals.map(v => t(v))).concat([t(skr.grandTotal)])])
-    .concat([['Target'].concat(MONTH_NUM_LIST.map(m => t((state.kirimData.target && state.kirimData.target[m]) || 0)), [''])]),
-    [20].concat(MONTH_ID.map(() => 10), [12]));
-  add('Detail ' + P.key, [['SO','Internal','Sales','Customer','Master Card','Fit','Model','Berat (kg)','Qty (pcs)','Tonase (kg)','Tgl Masuk','Umur (bln)','Kelompok']].concat(
-    P.recs.map(r => [r.so, r.internal, r.sales, r.customer, r.mcs, r.fit, r.model, r.berat, r.qty, Math.round(r.kg), r.tgl, r.um, AG[r.ag].l])), [15,12,16,34,12,6,38,10,11,11,12,10,11]);
-  XLSX.writeFile(wb, 'Ringkasan_SOB_' + P.key + '_' + new Date().toISOString().slice(0,10) + '.xlsx');
+  if (typeof JSZip === 'undefined'){ showToast('Komponen Excel belum termuat, cek koneksi'); return; }
+  const blob = await buildXlsx(P, state.periods, state.kirimData).generateAsync({ type:'blob', compression:'DEFLATE' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Laporan_SOB_' + P.key + '_' + new Date().toISOString().slice(0,10) + '.xlsx';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   showToast('Excel berhasil diunduh');
 }
+function buildXlsx(P, periods, kirim){
+  const esc = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const tidy = s => String(s).trim().replace(/\s+/g,' '), up = s => tidy(s).toUpperCase();
+  const COL = 'ABCDEFGHIJKLMNOPQRST';
+  /* teks tanggal (17-Oct-25, 11/28/2025, 2025-11-28) menjadi tanggal Excel */
+  const xlDate = v => { const t = String(v || '').trim(), B = {jan:1,feb:2,mar:3,apr:4,may:5,mei:5,jun:6,jul:7,aug:8,agu:8,agt:8,sep:9,oct:10,okt:10,nov:11,nop:11,dec:12,des:12};
+    let m, y, mo, d;
+    if ((m = t.match(/^(\d{1,2})[-\s\/]([A-Za-z]{3})[A-Za-z]*[-\s\/](\d{2}|\d{4})$/))){ d = +m[1]; mo = B[m[2].toLowerCase()]; y = +m[3]; }
+    else if ((m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/))){ mo = +m[1]; d = +m[2]; y = +m[3]; if (mo > 12){ const x = mo; mo = d; d = x; } }
+    else if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/))){ y = +m[1]; mo = +m[2]; d = +m[3]; }
+    if (!mo || mo > 12 || d < 1 || d > 31) return t;
+    return (Date.UTC(y < 100 ? y + 2000 : y, mo - 1, d) - Date.UTC(1899, 11, 30)) / 864e5; };
+  /* style: 1 judul, 2 header, 3 teks, 4 angka, 5 persen, 6 desimal, 7 catatan, 8 input, 9 total teks, 10 total angka, 11 total persen */
+  const sheet = () => ({ rows:{}, charts:[], set(ref, v, s, f){ const r = +ref.replace(/\D/g,''); (this.rows[r] = this.rows[r] || []).push({ ref, v, s, f }); } });
+  const D = sheet(), R = sheet(), T = sheet();
+
+  const K = sheet(), Q = sheet();
+  const all = [].concat(...periods.map(p => p.recs.map(r => [p.key, r]))), N = all.length + 1;
+  ['Periode','SO','Internal','Sales','Customer','Master Card','Fit','Model','Berat','Qty (pcs)','Tonase (kg)','Umur (bln)','Kelompok','Tanggal Masuk'].forEach((h,i) => D.set(COL[i]+'1', h, 2));
+  all.forEach(([key, r], k) => { const n = k + 2;
+    [key, r.so, tidy(r.internal), tidy(r.sales), tidy(r.customer), r.mcs, r.fit, r.model, r.berat, r.qty, r.kg, r.um].forEach((v,i) => D.set(COL[i]+n, v, i === 8 ? 6 : i > 8 ? 4 : 3));
+    D.set('M'+n, AG[r.ag].l, 3, `IF(L${n}<=1,"Baru",IF(L${n}<=3,"Normal",IF(L${n}<=6,"Lama","Dead Stock")))`);
+    const t = xlDate(r.tgl); D.set('N'+n, t, typeof t === 'number' ? 16 : 3);
+  });
+  const kr = (kirim && kirim.recs) || [], KN = Math.max(kr.length + 1, 2);
+  ['Tahun','Bulan','Sales','Customer','Kirim (kg)'].forEach((h,i) => Q.set(COL[i]+'1', h, 2));
+  kr.forEach((k,i) => [k.y, k.m, tidy(k.sales), tidy(k.customer), k.kg].forEach((v,j) => Q.set(COL[j]+(i+2), v, j === 4 ? 4 : 3)));
+
+  const rng = c => `DBS!$${c}$2:$${c}$${N}`, per = `${rng('A')},Ringkasan!$B$3`, kg = c => `'DB Kirim'!$${c}$2:$${c}$${KN}`;
+  const C = P.c, pct = (a,b) => b ? a/b : 0;
+  const table = (S, row, heads) => heads.forEach((h,i) => S.set(COL[i]+row, h, 2));
+  const chart = (S, sn, o) => S.charts.push(Object.assign({ sn }, o));
+  const group = (S, row, title, col, items) => {
+    table(S, row, [title,'Jumlah MC','Tonase (kg)','% Tonase','Umur > 3 bln (kg)']);
+    const a = row + 1, z = row + items.length, tot = z + 1;
+    items.forEach((it,i) => { const n = a + i;
+      S.set('A'+n, it.name, 3);
+      S.set('B'+n, it.n, 4, `COUNTIFS(${per},${rng(col)},A${n})`);
+      S.set('C'+n, it.kg, 4, `SUMIFS(${rng('K')},${per},${rng(col)},A${n})`);
+      S.set('D'+n, pct(it.kg, C.kg), 5, `IFERROR(C${n}/SUMIFS(${rng('K')},${per}),0)`);
+      S.set('E'+n, it.slow, 4, `SUMIFS(${rng('K')},${per},${rng(col)},A${n},${rng('L')},">3")`);
+    });
+    const sum = k => items.reduce((t,x) => t + x[k], 0);
+    S.set('A'+tot, 'TOTAL', 9);
+    S.set('B'+tot, sum('n'), 10, `SUM(B${a}:B${z})`); S.set('C'+tot, sum('kg'), 10, `SUM(C${a}:C${z})`);
+    S.set('D'+tot, pct(sum('kg'), C.kg), 11, `SUM(D${a}:D${z})`); S.set('E'+tot, sum('slow'), 10, `SUM(E${a}:E${z})`);
+    return { a, z };
+  };
+
+  R.set('A1', 'LAPORAN SOB (SISA ORDER)', 1);
+  R.set('A2', 'Angka dihitung otomatis dari sheet DBS. Pilih periode di sel kuning.', 7);
+  R.set('A3', 'Periode', 9); R.set('B3', P.key, 8);
+  table(R, 5, ['Indikator','Nilai']);
+  const sum = `SUMIFS(${rng('K')},${per})`;
+  [['Jumlah MC', C.n, 4, `COUNTIFS(${per})`],
+   ['Total Qty (pcs)', C.qty, 4, `SUMIFS(${rng('J')},${per})`],
+   ['Total Tonase (kg)', C.kg, 4, sum],
+   ['Umur rata-rata (bulan)', C.age, 6, `IFERROR(SUMPRODUCT((${rng('A')}=$B$3)*${rng('K')}*${rng('L')})/B8,0)`],
+   ['Tonase umur > 3 bulan (kg)', C.slow, 4, `${sum.slice(0,-1)},${rng('L')},">3")`],
+   ['% umur > 3 bulan', pct(C.slow, C.kg), 5, 'IFERROR(B10/B8,0)']
+  ].forEach(([l,v,s,f],i) => { R.set('A'+(6+i), l, 3); R.set('B'+(6+i), v, s, f); });
+  R.set('A13', 'Kesimpulan: ' + Math.round(pct(C.slow,C.kg)*100) + '% tonase berumur lebih dari 3 bulan.', 9, '"Kesimpulan: "&ROUND(B11*100,0)&"% tonase berumur lebih dari 3 bulan."');
+  const u = group(R, 15, 'Kelompok Umur', 'M', AG.map((g,j) => { const l = P.recs.filter(r => r.ag === j), t = l.reduce((s,r) => s+r.kg, 0); return { name:g.l, n:l.length, kg:t, slow:j > 1 ? t : 0 }; }));
+  table(R, 23, ['Periode','Jumlah MC','Tonase (kg)','Umur > 3 bln (kg)']);
+  periods.forEach((p,i) => { const n = 24 + i, pf = `${rng('A')},A${n}`;
+    R.set('A'+n, p.key, 3); R.set('B'+n, p.c.n, 4, `COUNTIFS(${pf})`);
+    R.set('C'+n, p.c.kg, 4, `SUMIFS(${rng('K')},${pf})`);
+    R.set('D'+n, p.c.slow, 4, `SUMIFS(${rng('K')},${pf},${rng('L')},">3")`);
+  });
+  const last = 23 + periods.length;
+  R.dv = { ref:'B3', f:`$A$24:$A$${last}` };
+  chart(R, 'Ringkasan', { title:'Tonase per Kelompok Umur (kg)', a:u.a, z:u.z, col:'C', at:0 });
+  chart(R, 'Ringkasan', { title:'Tren Tonase SOB per Bulan (kg)', a:24, z:last, col:'C', at:17 });
+
+  T.set('A1', '10 BESAR BERDASARKAN TONASE', 1); T.set('A2', 'Periode ' + P.key, 7);
+  let row = 4;
+  [['Internal','internal','C'],['Sales','sales','D'],['Customer','customer','E']].forEach(([l,prop,col]) => {
+    const items = groupBy(P.recs.map(r => Object.assign({}, r, { [prop]: tidy(r[prop]) })), prop).sort((a,b) => b.kg - a.kg).slice(0,10);
+    const t = group(T, row, l, col, items); T.rows[t.z+1][0].v = 'TOTAL 10 BESAR';
+    chart(T, "'10 Besar'", { title:'10 Besar ' + l + ' (kg)', a:t.a, z:t.z, col:'C', at:row-1, bar:true });
+    row += 19;
+  });
+
+  const months = MONTH_ID.map(m => m + ' ' + String(P.y).slice(2));
+  const names = (list, prop) => { const m = new Map(); list.forEach(r => { if (!m.has(up(r[prop]))) m.set(up(r[prop]), tidy(r[prop])); }); return [...m.values()].sort(); };
+  /* matriks nama x 12 bulan */
+  const matrix = (S, top, label, list, f, val) => {
+    table(S, top, [label].concat(months, 'Total'));
+    list.forEach((name,k) => { const n = top + 1 + k; S.set('A'+n, name, 3);
+      const v = months.map((m,i) => val(name, i));
+      v.forEach((x,i) => S.set(COL[i+1]+n, x, 4, f(i, n)));
+      S.set('N'+n, v.reduce((t,x) => t+x, 0), 10, `SUM(B${n}:M${n})`);
+    });
+  };
+  const yr = periods.filter(p => p.y === P.y), wide = [32].concat(Array(13).fill(11));
+  const yearSheet = (l, prop, col, sn) => {
+    const S = sheet(), list = names([].concat(...yr.map(p => p.recs)), prop), sel = list[0] || '';
+    const pick = (name, i) => yr.filter(p => p.m === i+1).flatMap(p => p.recs).filter(r => up(r[prop]) === up(name));
+    S.set('A1', 'TREN SOB ' + l.toUpperCase() + ' TAHUN ' + P.y, 1);
+    S.set('A2', 'Pilih nama di sel kuning, grafik ikut berubah. Bulan tanpa data bernilai 0.', 7);
+    S.set('A3', l, 9); S.set('B3', sel, 8);
+    table(S, 5, ['Bulan','Tonase (kg)','Jumlah MC']);
+    months.forEach((m,i) => { const n = 6 + i, key = (periods.find(p => p.y === P.y && p.m === i+1) || {}).key || '-', c = `${rng('A')},"${key}",${rng(col)},$B$3`, l2 = pick(sel, i);
+      S.set('A'+n, m, 3); S.set('B'+n, l2.reduce((t,r) => t+r.kg, 0), 4, `SUMIFS(${rng('K')},${c})`); S.set('C'+n, l2.length, 4, `COUNTIFS(${c})`); });
+    S.set('A21', 'SEMUA ' + l.toUpperCase() + ': TONASE PER BULAN (kg)', 9);
+    matrix(S, 22, l, list, (i,n) => { const key = (yr.find(p => p.m === i+1) || {}).key || '-'; return `SUMIFS(${rng('K')},${rng('A')},"${key}",${rng(col)},$A${n})`; }, (name,i) => pick(name,i).reduce((t,r) => t+r.kg, 0));
+    chart(S, sn, { title:'Tonase SOB per Bulan ' + P.y + ' (kg)', a:6, z:17, col:'B', at:3, x:3 });
+    S.dv = { ref:'B3', f:`$A$23:$A$${22 + list.length}` }; S.wide = wide;
+    return S;
+  };
+  const I = yearSheet('Internal', 'internal', 'C', "'Per Internal'"), V = yearSheet('Sales', 'sales', 'D', "'Per Sales'");
+
+  const ky = kr.filter(k => k.y === P.y), tot = l => l.reduce((t,k) => t+k.kg, 0);
+  K.set('A1', 'KIRIMAN VS TARGET TAHUN ' + P.y, 1); K.set('A2', 'Kiriman dihitung dari sheet DB Kirim.', 7);
+  table(K, 4, ['Bulan','Target (kg)','Kirim (kg)','% Capai']);
+  months.forEach((m,i) => { const n = 5 + i, tg = (kirim && kirim.target && kirim.target[i+1]) || 0, v = tot(ky.filter(k => k.m === i+1));
+    K.set('A'+n, m, 3); K.set('B'+n, tg, 4); K.set('C'+n, v, 4, `SUMIFS(${kg('E')},${kg('A')},${P.y},${kg('B')},${i+1})`); K.set('D'+n, pct(v,tg), 5, `IFERROR(C${n}/B${n},0)`); });
+  matrix(K, 23, 'Sales', names(ky, 'sales'), (i,n) => `SUMIFS(${kg('E')},${kg('A')},${P.y},${kg('B')},${i+1},${kg('C')},$A${n})`, (name,i) => tot(ky.filter(k => k.m === i+1 && up(k.sales) === up(name))));
+  chart(K, 'Kirim', { title:'Target vs Kirim ' + P.y + ' (kg)', a:5, z:16, col:'B', col2:'C', at:3, x:4 });
+  K.wide = wide;
+  const HUE = ['1F3864','00796B','C55A11','548235','7030A0','00796B','1F3864'];
+  [D,R,T,I,V,K,Q].forEach((S,i) => { S.hue = HUE[i]; S.hs = [2,12,13,14,15,12,2][i]; });
+  Q.wide = [8,8,20,40,14];
+
+  const cell = (c, hs) => { const st = c.s ? ` s="${c.s === 2 ? hs : c.s}"` : '', num = typeof c.v === 'number';
+    if (c.f) return `<c r="${c.ref}"${st}${num ? '' : ' t="str"'}><f>${esc(c.f)}</f><v>${esc(c.v)}</v></c>`;
+    return num ? `<c r="${c.ref}"${st}><v>${c.v}</v></c>` : `<c r="${c.ref}"${st} t="inlineStr"><is><t xml:space="preserve">${esc(c.v)}</t></is></c>`; };
+  const X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', M = 'http://schemas.openxmlformats.org/', RN = M+'officeDocument/2006/relationships';
+  const rels = l => X+`<Relationships xmlns="${M}package/2006/relationships">`+l.map(([t,g],i) => `<Relationship Id="rId${i+1}" Type="${RN}/${t}" Target="${g}"/>`).join('')+'</Relationships>';
+  const zip = new JSZip(), sheetNames = ['Ringkasan','Per Internal','Per Sales','10 Besar','Kirim','DBS','DB Kirim'];
+  let types = '', cn = 0, dn = 0;
+  const ov = (part, t) => types += `<Override PartName="/xl/${part}" ContentType="application/vnd.openxmlformats-officedocument.${t}+xml"/>`;
+  [R,I,V,T,K,D,Q].forEach((S,i) => {
+    const widths = S.wide ? S.wide : S === D ? [10,15,14,18,34,12,6,12,8,10,11,10,12,15] : S === R ? [30,16,16,18,15] : [40,12,15,11,15];
+    const body = Object.keys(S.rows).sort((a,b) => a-b).map(r => `<row r="${r}">${S.rows[r].map(c => cell(c, S.hs)).join('')}</row>`).join('');
+    const view = S === D ? '<pane ySplit="1" topLeftCell="A2" state="frozen"/>' : '';
+    zip.file(`xl/worksheets/sheet${i+1}.xml`, X+`<worksheet xmlns="${M}spreadsheetml/2006/main" xmlns:r="${RN}"><sheetPr><tabColor rgb="FF${S.hue}"/><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"${S !== D ? ' showGridLines="0"' : ''}${S === R ? ' tabSelected="1"' : ''}>${view}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w,k) => `<col min="${k+1}" max="${k+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${body}</sheetData>`
+      + (S === D ? `<autoFilter ref="A1:N${N}"/>` : '')
+      + (S.dv ? `<dataValidations count="1"><dataValidation type="list" sqref="${S.dv.ref}"><formula1>${S.dv.f}</formula1></dataValidation></dataValidations>` : '')
+      + '<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/>'
+      + (S.charts.length ? '<drawing r:id="rId1"/>' : '') + '</worksheet>');
+    ov(`worksheets/sheet${i+1}.xml`, 'spreadsheetml.worksheet');
+    if (!S.charts.length) return;
+    dn++; zip.file(`xl/worksheets/_rels/sheet${i+1}.xml.rels`, rels([['drawing', `../drawings/drawing${dn}.xml`]]));
+    let anchors = ''; const links = [];
+    S.charts.forEach((h,k) => {
+      cn++; links.push(['chart', `../charts/chart${cn}.xml`]);
+      anchors += `<xdr:twoCellAnchor><xdr:from><xdr:col>${h.x || 6}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${h.at}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${(h.x || 6) + 9}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${h.at+16}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${k+2}" name="Grafik ${k+1}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${M}drawingml/2006/chart"><c:chart xmlns:c="${M}drawingml/2006/chart" r:id="rId${k+1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+      const val = c => { const out = []; for (let n = h.a; n <= h.z; n++) out.push(S.rows[n].find(x => x.ref === c+n).v); return out; };
+      const cache = (tag, list) => `<c:${tag}Cache><c:ptCount val="${list.length}"/>${list.map((v,j) => `<c:pt idx="${j}"><c:v>${esc(v)}</c:v></c:pt>`).join('')}</c:${tag}Cache>`;
+      zip.file(`xl/charts/chart${cn}.xml`, X+`<c:chartSpace xmlns:c="${M}drawingml/2006/chart" xmlns:a="${M}drawingml/2006/main"><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1200" b="1"/></a:pPr><a:r><a:rPr lang="id-ID" sz="1200" b="1"/><a:t>${esc(h.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/><c:barChart><c:barDir val="${h.bar ? 'bar' : 'col'}"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>${h.col2 ? 'Target' : 'Tonase'}</c:v></c:tx><c:spPr><a:solidFill><a:srgbClr val="${S.hue}"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/><c:dLbls><c:numFmt formatCode="#,##0" sourceLinked="0"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls><c:cat><c:strRef><c:f>${h.sn}!$A$${h.a}:$A$${h.z}</c:f>${cache('str', val('A'))}</c:strRef></c:cat><c:val><c:numRef><c:f>${h.sn}!$${h.col}$${h.a}:$${h.col}$${h.z}</c:f>${cache('num', val(h.col))}</c:numRef></c:val></c:ser>${h.col2 ? `<c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Kirim</c:v></c:tx><c:spPr><a:solidFill><a:srgbClr val="C55A11"/></a:solidFill></c:spPr><c:invertIfNegative val="0"/><c:dLbls><c:numFmt formatCode="#,##0" sourceLinked="0"/><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls><c:cat><c:strRef><c:f>${h.sn}!$A$${h.a}:$A$${h.z}</c:f>${cache('str', val('A'))}</c:strRef></c:cat><c:val><c:numRef><c:f>${h.sn}!$${h.col2}$${h.a}:$${h.col2}$${h.z}</c:f>${cache('num', val(h.col2))}</c:numRef></c:val></c:ser>` : ''}<c:gapWidth val="60"/><c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="${h.bar ? 'maxMin' : 'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${h.bar ? 'l' : 'b'}"/><c:numFmt formatCode="General" sourceLinked="0"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="${h.bar ? 't' : 'l'}"/><c:crossAx val="1"/></c:valAx></c:plotArea>${h.col2 ? '<c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>' : ''}<c:plotVisOnly val="1"/></c:chart></c:chartSpace>`);
+      ov(`charts/chart${cn}.xml`, 'drawingml.chart');
+    });
+    zip.file(`xl/drawings/drawing${dn}.xml`, X+`<xdr:wsDr xmlns:xdr="${M}drawingml/2006/spreadsheetDrawing" xmlns:a="${M}drawingml/2006/main" xmlns:r="${RN}">${anchors}</xdr:wsDr>`);
+    zip.file(`xl/drawings/_rels/drawing${dn}.xml.rels`, rels(links)); ov(`drawings/drawing${dn}.xml`, 'drawing');
+  });
+  const font = (sz, color, extra) => `<font>${extra||''}<sz val="${sz}"/><color rgb="FF${color}"/><name val="Arial"/></font>`;
+  const fill = c => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/></patternFill></fill>`;
+  const xf = (num, f, fl, b) => `<xf numFmtId="${num}" fontId="${f}" fillId="${fl}" borderId="${b}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"/>`;
+  zip.file('xl/styles.xml', X+`<styleSheet xmlns="${M}spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts><fonts count="5">${font(10,'000000')}${font(15,'1F3864','<b/>')}${font(10,'FFFFFF','<b/>')}${font(9,'666666','<i/>')}${font(10,'000000','<b/>')}</fonts><fills count="9"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('1F3864')}${fill('FFF2CC')}${fill('D9E1F2')}${fill('00796B')}${fill('C55A11')}${fill('548235')}${fill('7030A0')}</fills><borders count="2"><border/><border>${['left','right','top','bottom'].map(x => `<${x} style="thin"><color rgb="FFBFBFBF"/></${x}>`).join('')}</border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="17">${xf(0,0,0,0)}${xf(0,1,0,0)}${xf(0,2,2,1)}${xf(0,0,0,1)}${xf(3,0,0,1)}${xf(164,0,0,1)}${xf(2,0,0,1)}${xf(0,3,0,0)}${xf(0,4,3,1)}${xf(0,4,4,1)}${xf(3,4,4,1)}${xf(164,4,4,1)}${[5,6,7,8].map(f => xf(0,2,f,1)).join('')}${xf(15,0,0,1)}</cellXfs></styleSheet>`);
+  ov('styles.xml', 'spreadsheetml.styles'); ov('workbook.xml', 'spreadsheetml.sheet.main');
+  zip.file('xl/workbook.xml', X+`<workbook xmlns="${M}spreadsheetml/2006/main" xmlns:r="${RN}"><bookViews><workbookView activeTab="0"/></bookViews><sheets>${sheetNames.map((n,i) => `<sheet name="${n}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets><definedNames><definedName name="_xlnm._FilterDatabase" localSheetId="5" hidden="1">DBS!$A$1:$N$${N}</definedName></definedNames><calcPr fullCalcOnLoad="1"/></workbook>`);
+  zip.file('xl/_rels/workbook.xml.rels', rels(sheetNames.map((n,i) => ['worksheet', `worksheets/sheet${i+1}.xml`]).concat([['styles','styles.xml']])));
+  zip.file('_rels/.rels', rels([['officeDocument','xl/workbook.xml']]));
+  zip.file('[Content_Types].xml', X+`<Types xmlns="${M}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${types}</Types>`);
+  return zip;
+}
+
 
 /* ================= PROMPT ANALISA AI ================= */
 const AI_INSTRUCTION = `Tolong analisa data stock opname gudang (SOB) di atas secara singkat tetapi tajam. Fokuskan pada:
